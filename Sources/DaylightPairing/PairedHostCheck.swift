@@ -3,16 +3,17 @@ import Foundation
 import Network
 import Security
 
-/// Why a paired Mac was not found.
+/// Why a check found no paired Mac, or no host at all.
 ///
 /// A later version may add a case, for a Mac that proves itself but no
 /// longer trusts this device.
 public enum HostCheckError: Error, Equatable, Sendable {
-    /// Nothing at the address proved that it is a paired Mac. Nothing may
-    /// answer there, another device may, or the Mac may no longer trust
-    /// this device. A Mac is also not found at an address that does not
-    /// lead straight to it: a name other than a `.local` name, or an
-    /// address a router forwards to it.
+    /// For `find`, nothing at the address proved that it is a paired Mac.
+    /// Nothing may answer there, another device may, or the Mac may no
+    /// longer trust this device. For `check`, nothing answered there as a
+    /// host. Neither goes on at an address that does not lead straight to
+    /// the host: a name other than a `.local` name, or an address a router
+    /// forwards to it.
     case notFound
     /// Local Network access is off for this app.
     case localNetworkDenied
@@ -27,21 +28,22 @@ public enum HostCheckError: Error, Equatable, Sendable {
 /// accepted on an address alone.
 ///
 /// At an address it reads the anonymous `/serverinfo` once, for the host's
-/// ID, TLS port and address. It goes on only if the ID is a paired Mac's
-/// and the address leads straight to the Mac, as pairing requires: the
-/// address as given must be the IPv4 address that answered, or a `.local`
-/// name that an address other than loopback answered, and the host must
-/// say that it serves on the IPv4 address that answered. Nothing
-/// authenticates that reply, so it only chooses which certificate to
-/// expect, and stops early where no Mac could pass.
-/// Then, over TLS to the IPv4 address that answered, it presents this
-/// device's identity and accepts only that Mac's certificate. A host with
-/// another certificate never receives this device's. Over that connection
-/// the Mac must say that it trusts this device, and give the same ID, the
-/// same TLS port, and the address that answered as the one it serves on.
+/// ID, name, TLS port and address. It goes on only where the address leads
+/// straight to the host, as pairing requires: the address as given must be
+/// the IPv4 address that answered, or a `.local` name that an address
+/// other than loopback answered, and the host must say that it serves on
+/// the IPv4 address that answered. Nothing authenticates that reply, so
+/// its ID only chooses which certificate to expect, and the address only
+/// stops early where no Mac could pass.
+/// If the ID is a paired Mac's, then, over TLS to the IPv4 address that
+/// answered, it presents this device's identity and accepts only that
+/// Mac's certificate. A host with another certificate never receives this
+/// device's. Over that connection the Mac must say that it trusts this
+/// device, and give the same ID, the same TLS port, and the address that
+/// answered as the one it serves on.
 ///
-/// Each call returns the Mac's pairing with the name and address the Mac
-/// now has. Save it in place of the one passed in.
+/// A call that finds a paired Mac returns its pairing with the name and
+/// address the Mac now has. Save it in place of the one passed in.
 public struct PairedHostCheck: Sendable {
     /// How long each request may take unless the caller says otherwise. A
     /// Mac on the local network answers at once, so it is short.
@@ -100,23 +102,64 @@ public struct PairedHostCheck: Sendable {
     /// pairing with the same Mac, the last is used.
     public func find(among hosts: [PairedHost], host: String,
                      port: UInt16 = PairingClient.port) async throws(HostCheckError) -> PairedHost {
+        guard !hosts.isEmpty else { throw .notFound }
+        guard case .paired(let paired) = try await check(among: hosts, host: host, port: port) else {
+            throw .notFound
+        }
+        return paired
+    }
+
+    /// Looks at a host that Bonjour found, for any of the Macs in `hosts`,
+    /// and says what answers there. See ``check(among:host:port:)``.
+    public func check(among hosts: [PairedHost],
+                      at discovered: DiscoveredHost) async throws(HostCheckError) -> CheckedHost {
+        try await check(among: hosts, host: discovered.host, port: discovered.port)
+    }
+
+    /// Looks at `host`, a host name or IPv4 address, on the pairing port
+    /// `port`, and says what answers there: the Mac in `hosts` whose ID
+    /// answers, once it proves it, as ``find(among:host:port:)`` returns
+    /// it; or what any other host claims to be. That includes a host that
+    /// gives a paired Mac's ID without proving it: a Mac that no longer
+    /// trusts this device, or a host whose certificate is not that Mac's,
+    /// which never receives this device's certificate.
+    ///
+    /// Throws ``HostCheckError/notFound`` where nothing answers as a host,
+    /// or where the address doesn't lead straight to the host. Unlike
+    /// `find`, it reads the anonymous `/serverinfo` even when `hosts` is
+    /// empty. If `hosts` holds more than one pairing with the same Mac, the
+    /// last is used.
+    public func check(among hosts: [PairedHost], host: String,
+                      port: UInt16 = PairingClient.port) async throws(HostCheckError) -> CheckedHost {
         let byID = Dictionary(hosts.map { ($0.hostID, $0) }) { _, last in last }
-        guard !byID.isEmpty else { throw .notFound }
-        let info = try await confirm(among: byID.mapValues(\.certificate), host: host, port: port)
-        guard let paired = byID[info.id] else { throw .notFound }
-        return paired.found(info, at: host, port: port)
+        let answer = try await look(among: byID.mapValues(\.certificate), host: host, port: port)
+        guard let proof = answer.proof, let paired = byID[proof.id] else {
+            let name = DiscoveredHost.displayName(answer.claim.name) ?? host
+            return .unpaired(HostClaim(id: answer.claim.id, name: name))
+        }
+        return .paired(paired.found(proof, at: host, port: port))
     }
 
     /// Looks at `host`, a host name or IPv4 address, on the pairing port
     /// `port`, for the paired Mac whose ID answers there. `certificates`
     /// holds each paired Mac's certificate by its ID. Returns what the Mac
-    /// says over the pinned connection.
+    /// says over the pinned connection, or throws
+    /// ``HostCheckError/notFound`` if no paired Mac proved itself there.
     func confirm(among certificates: [UUID: Data], host: String,
                  port: UInt16) async throws(HostCheckError) -> PairedServerInfo {
-        guard !host.isEmpty, let target = NWEndpoint.Port(rawValue: port), port != 0 else { throw .notFound }
-        let tls: SecIdentity
-        do throws(IdentityError) { tls = try identity.tlsIdentity() } catch { throw .failed }
+        guard let proof = try await look(among: certificates, host: host, port: port).proof else { throw .notFound }
+        return proof
+    }
 
+    /// Reads what the host at `host` and `port` says about itself and, if
+    /// its ID is in `certificates`, has it prove that it is that Mac over a
+    /// connection pinned to that certificate. Returns the anonymous reply,
+    /// with what the Mac said over the pinned connection if it proved it.
+    /// Throws ``HostCheckError/notFound`` where nothing answers as a host,
+    /// or where the address doesn't lead straight to the host.
+    func look(among certificates: [UUID: Data], host: String,
+              port: UInt16) async throws(HostCheckError) -> (claim: ServerInfo, proof: PairedServerInfo?) {
+        guard !host.isEmpty, let target = NWEndpoint.Port(rawValue: port), port != 0 else { throw .notFound }
         let first: HTTPExchange.Reply
         do throws(ExchangeError) {
             first = try await HTTPExchange.send(HTTPRequest.get("/serverinfo", [], host: host, port: port),
@@ -126,22 +169,28 @@ public struct PairedHostCheck: Sendable {
             throw error.whileFinding
         }
         guard first.response.status == 200, let info = try? ServerInfo(HostReply(first.response.body)),
-              let certificate = certificates[info.id], let address = AnsweringHost(given: host, remote: first.remote),
+              let address = AnsweringHost(given: host, remote: first.remote),
               accepts(address), info.localAddress == address.ipv4
         else { throw .notFound }
+        guard let certificate = certificates[info.id] else { return (info, nil) }
 
+        let tls: SecIdentity
+        do throws(IdentityError) { tls = try identity.tlsIdentity() } catch { throw .failed }
         let paired: PairedServerInfo
         do throws(ExchangeError) {
             paired = try await PairedServerInfo.read(at: address, port: info.httpsPort,
                                                      tls: PinnedTLS(identity: tls, server: certificate),
                                                      timeout: requestTimeout)
         } catch {
-            throw error.whileFinding
+            // A host that doesn't prove it, as an impostor or a Mac that no
+            // longer trusts this device can't, has only claimed the ID.
+            guard case .notFound = error.whileFinding else { throw error.whileFinding }
+            return (info, nil)
         }
         guard paired.id == info.id, paired.httpsPort == info.httpsPort, paired.localAddress == address.ipv4 else {
-            throw .notFound
+            return (info, nil)
         }
-        return paired
+        return (info, paired)
     }
 }
 

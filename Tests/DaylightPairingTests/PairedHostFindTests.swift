@@ -5,7 +5,7 @@ import os
 @testable import DaylightPairing
 
 /// Runs `body`, keeping its typed error.
-private func outcome(_ body: () async throws(HostCheckError) -> PairedHost) async -> Result<PairedHost, HostCheckError> {
+private func outcome<Found>(_ body: () async throws(HostCheckError) -> Found) async -> Result<Found, HostCheckError> {
     do throws(HostCheckError) { return .success(try await body()) } catch { return .failure(error) }
 }
 
@@ -245,6 +245,146 @@ struct PairedHostFindTests {
             return await outcome { () async throws(HostCheckError) in try await check.find(stored) }
         }
         #expect(await finding.value == .failure(.cancelled))
+        #expect(await host.requests().isEmpty)
+    }
+
+    // MARK: What answers at an address
+
+    @Test(.timeLimit(.minutes(1))) func saysWhatAHostThatIsNotPairedClaims() async throws {
+        let identity = try DeviceIdentity.generate()
+        let mac = try SyntheticHost.Mac.make()
+        let host = try await SyntheticHost(mac: mac, trusting: [identity.certificate])
+        defer { host.stop() }
+        let claim = HostClaim(id: try #require(UUID(uuidString: mac.id)), name: "Studio Mac")
+        let check = checker(identity)
+        // With no pairings, and with a pairing with another Mac only.
+        let others = [try pairing(with: SyntheticHost.Mac.make(id: otherID), as: identity)]
+        for hosts in [[], others] {
+            #expect(await outcome { () async throws(HostCheckError) in
+                try await check.check(among: hosts, host: "127.0.0.1", port: host.httpPort)
+            } == .success(.unpaired(claim)))
+        }
+        // Each read only the anonymous reply, and nothing saw this device.
+        #expect(await host.requests() == ["/serverinfo", "/serverinfo"])
+        #expect(await host.clientCertificates().isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func saysWhatAHostThatBonjourFoundClaims() async throws {
+        let mac = try SyntheticHost.Mac.make()
+        let host = try await SyntheticHost(mac: mac)
+        defer { host.stop() }
+        let discovered = try DiscoveredHost(service: BonjourService(name: "Studio Mac"), host: "localhost",
+                                            port: host.httpPort, txt: Data([0]))
+        let claim = HostClaim(id: try #require(UUID(uuidString: mac.id)), name: "Studio Mac")
+        let check = checker(try DeviceIdentity.generate(), accepting: AnsweringHost.anyName)
+        #expect(await outcome { () async throws(HostCheckError) in
+            try await check.check(among: [], at: discovered)
+        } == .success(.unpaired(claim)))
+        #expect(await host.hostHeaders() == ["localhost:\(host.httpPort)"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func saysWhichPairedMacProvedItAsFindDoes() async throws {
+        let identity = try DeviceIdentity.generate()
+        let mac = try SyntheticHost.Mac.make()
+        let host = try await SyntheticHost(mac: mac, trusting: [identity.certificate])
+        defer { host.stop() }
+        let hosts = [try pairing(with: SyntheticHost.Mac.make(id: otherID), as: identity),
+                     try pairing(with: mac, as: identity)]
+        let check = checker(identity)
+        let found = try await outcome { () async throws(HostCheckError) in
+            try await check.find(among: hosts, host: "127.0.0.1", port: host.httpPort)
+        }.get()
+        #expect(found.name == "Studio Mac")
+        #expect(await outcome { () async throws(HostCheckError) in
+            try await check.check(among: hosts, host: "127.0.0.1", port: host.httpPort)
+        } == .success(.paired(found)))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func givesAnImpostorsClaimWithoutShowingItThisDevice() async throws {
+        // It gives the paired Mac's ID, has another certificate, and would
+        // trust this device.
+        let mac = try SyntheticHost.Mac.make()
+        let identity = try DeviceIdentity.generate()
+        let host = try await SyntheticHost(mac: SyntheticHost.Mac.make(id: mac.id), trusting: [identity.certificate])
+        defer { host.stop() }
+        let hosts = [try pairing(with: mac, as: identity)]
+        let claim = HostClaim(id: try #require(UUID(uuidString: mac.id)), name: "Studio Mac")
+        let check = checker(identity)
+        #expect(await outcome { () async throws(HostCheckError) in
+            try await check.check(among: hosts, host: "127.0.0.1", port: host.httpPort)
+        } == .success(.unpaired(claim)))
+        #expect(await host.clientCertificates().isEmpty)
+        #expect(await host.requests() == ["/serverinfo"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func givesTheClaimOfAMacThatNoLongerTrustsThisDevice() async throws {
+        let mac = try SyntheticHost.Mac.make()
+        let identity = try DeviceIdentity.generate()
+        let host = try await SyntheticHost(mac: mac, trusting: [])
+        defer { host.stop() }
+        let hosts = [try pairing(with: mac, as: identity)]
+        let claim = HostClaim(id: try #require(UUID(uuidString: mac.id)), name: "Studio Mac")
+        let check = checker(identity)
+        #expect(await outcome { () async throws(HostCheckError) in
+            try await check.check(among: hosts, host: "127.0.0.1", port: host.httpPort)
+        } == .success(.unpaired(claim)))
+        // The Mac saw this device's certificate, as the one it was paired
+        // with would.
+        #expect(await host.clientCertificates() == [identity.certificate])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func namesAClaimForDisplayOrByItsAddress() async throws {
+        let mac = try SyntheticHost.Mac.make()
+        let id = try #require(UUID(uuidString: mac.id))
+        let check = checker(try DeviceIdentity.generate())
+        for (name, shown) in [(" Studio \t Mac ", "Studio Mac"), ("  ", "127.0.0.1")] {
+            let host = try await SyntheticHost(fault: .rewrite(.serverInfo) {
+                $0.replacingOccurrences(of: "Studio Mac", with: name)
+            }, mac: mac)
+            defer { host.stop() }
+            #expect(await outcome { () async throws(HostCheckError) in
+                try await check.check(among: [], host: "127.0.0.1", port: host.httpPort)
+            } == .success(.unpaired(HostClaim(id: id, name: shown))))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func findsNoHostWhereTheAddressDoesNotLeadStraightToIt() async throws {
+        let host = try await SyntheticHost()
+        defer { host.stop() }
+        let check = checker(try DeviceIdentity.generate())
+        // A name other than a .local name, and a Mac that serves on another
+        // address, as behind a router.
+        #expect(await outcome { () async throws(HostCheckError) in
+            try await check.check(among: [], host: "localhost", port: host.httpPort)
+        } == .failure(.notFound))
+        let routed = try await SyntheticHost(fault: .rewrite(.serverInfo) {
+            $0.replacingOccurrences(of: "<LocalIP>127.0.0.1</LocalIP>", with: "<LocalIP>192.168.1.20</LocalIP>")
+        })
+        defer { routed.stop() }
+        #expect(await outcome { () async throws(HostCheckError) in
+            try await check.check(among: [], host: "127.0.0.1", port: routed.httpPort)
+        } == .failure(.notFound))
+        #expect(await routed.requests() == ["/serverinfo"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func findsNoHostWhereNothingAnswers() async throws {
+        let check = checker(try DeviceIdentity.generate())
+        #expect(await outcome { () async throws(HostCheckError) in
+            try await check.check(among: [], host: "127.0.0.1", port: 1)
+        } == .failure(.notFound))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingACheckContactsNoHost() async throws {
+        let host = try await SyntheticHost()
+        defer { host.stop() }
+        let check = checker(try DeviceIdentity.generate())
+        let checking = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await outcome { () async throws(HostCheckError) in
+                try await check.check(among: [], host: "127.0.0.1", port: host.httpPort)
+            }
+        }
+        #expect(await checking.value == .failure(.cancelled))
         #expect(await host.requests().isEmpty)
     }
 }
