@@ -38,6 +38,7 @@ Record every file adapted from elsewhere here, for the licence review.
 | `DaylightPairing/BonjourBrowser.swift` | The Daylight Mac app's `Bonjour.swift` | As above. The DNS-SD resolve and its callback context. Browsing uses `NWBrowser` instead. |
 | `DaylightIdentity/DeviceIdentity.swift`, `nameOnMac` only | The Daylight host's `HostPanelModel.swift` (`HostDevice.name(for:)`) | As above. The label a Mac shows for a pairing device, computed the same way. |
 | `DaylightPairing/PairingError.swift` | The Daylight host's `HostPairing.swift` and the replies in `HostRuntime.swift` | As above. Which failures the client can tell apart, from how the host ends each request. |
+| `DaylightPairing/PairingPIN.swift`, `PairingCrypto.swift` | The Daylight host's `HostPairing.swift` | As above. The PIN, the key made from it and the challenge arithmetic, worked out from the host's side and its tests. The Mac app relies on moonlight-common-c for its client side, and none of it was opened. |
 
 Everything else was written for the kit.
 
