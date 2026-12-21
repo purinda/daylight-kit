@@ -15,7 +15,8 @@ import Security
 /// reads the Mac's ID and name.
 ///
 /// After the first reply every request goes to the IPv4 address that sent
-/// it. IPv4 is the only family a host listens on.
+/// it. IPv4 is the only family a host listens on, so a first reply from any
+/// other address fails with ``PairingError/noHost``.
 public struct PairingClient: Sendable {
     /// The port a Daylight host takes pairing requests on.
     public static let port: UInt16 = 47989
@@ -79,8 +80,9 @@ public struct PairingClient: Sendable {
             throw error.beforeHost
         }
 
-        let run = Run(address: Address(reached: first.remote, fallback: host), port: port,
-                      id: Hex.encode(try PairingCrypto.random(8)), requestTimeout: requestTimeout)
+        guard let address = AnsweringHost(given: host, remote: first.remote) else { throw .noHost }
+        let run = Run(address: address, port: port, id: Hex.encode(try PairingCrypto.random(8)),
+                      requestTimeout: requestTimeout)
         do throws(PairingError) {
             let (certificate, confirmed) = try await run.exchange(identity: identity, own: own, pin: pin, info: info,
                                                                   approvalWindow: approvalWindow)
@@ -88,7 +90,7 @@ public struct PairingClient: Sendable {
                               pairID: PairID.derive(hostCertificate: certificate,
                                                     clientCertificate: identity.certificate),
                               hostID: confirmed.id, name: DiscoveredHost.displayName(confirmed.name) ?? host,
-                              address: HostAddress(host: host, port: port, lastIPv4: run.address.ipv4))
+                              address: HostAddress(host: host, port: port, lastIPv4: address.dotted))
         } catch {
             await run.withdraw()
             throw error
@@ -122,35 +124,10 @@ extension ExchangeError {
     }
 }
 
-/// Where the first reply came from. Later requests go there, so a name
-/// that resolves to several machines cannot switch hosts mid-exchange.
-private struct Address: Sendable {
-    let host: NWEndpoint.Host
-    /// The Host header's host part.
-    let header: String
-    /// The IPv4 address that answered, in dotted decimal, if one did.
-    let ipv4: String?
-
-    init(reached: NWEndpoint?, fallback: String) {
-        if case .hostPort(let host, _)? = reached, case .ipv4(let address) = host {
-            self.host = .ipv4(address)
-            header = HostAddress.dotted(address.rawValue)
-            ipv4 = header
-        } else {
-            host = NWEndpoint.Host(fallback)
-            header = fallback
-            ipv4 = nil
-        }
-    }
-
-    func endpoint(_ port: UInt16) -> NWEndpoint {
-        .hostPort(host: host, port: NWEndpoint.Port(rawValue: port) ?? .any)
-    }
-}
-
 /// One attempt: a fresh pairing ID, and the steps in order.
 private struct Run: Sendable {
-    let address: Address
+    /// Where the first reply came from. Every step goes there.
+    let address: AnsweringHost
     let port: UInt16
     /// Identifies this attempt to the host. A new one each time, so
     /// withdrawing a failed attempt can never touch the next.
@@ -214,8 +191,8 @@ private struct Run: Sendable {
         // the Mac's ID and name come from here.
         let confirmed: PairedServerInfo
         do throws(ExchangeError) {
-            confirmed = try await PairedServerInfo.read(from: address.host, header: address.header,
-                                                        port: info.httpsPort, tls: pinned, timeout: requestTimeout)
+            confirmed = try await PairedServerInfo.read(at: address, port: info.httpsPort, tls: pinned,
+                                                        timeout: requestTimeout)
         } catch {
             throw error.duringExchange(timedOut: .unreachable)
         }
@@ -227,7 +204,7 @@ private struct Run: Sendable {
     /// cancelled, and gives up quickly: the host's own deadlines end the
     /// attempt anyway.
     func withdraw() async {
-        let request = HTTPRequest.get("/unpair", [("uniqueid", id)], host: address.header, port: port)
+        let request = HTTPRequest.get("/unpair", [("uniqueid", id)], host: address.dotted, port: port)
         let endpoint = address.endpoint(port)
         await Task {
             _ = try? await HTTPExchange.send(request, to: endpoint, timeout: .seconds(2))
@@ -239,7 +216,7 @@ private struct Run: Sendable {
                       timedOut: PairingError = .unreachable) async throws(PairingError) -> HostReply {
         if Task.isCancelled { throw .cancelled }
         let port = port ?? self.port
-        let request = HTTPRequest.get("/pair", [("uniqueid", id)] + fields, host: address.header, port: port)
+        let request = HTTPRequest.get("/pair", [("uniqueid", id)] + fields, host: address.dotted, port: port)
         let reply: HostReply
         do throws(ExchangeError) {
             let exchange = try await HTTPExchange.send(request, to: address.endpoint(port), tls: tls,

@@ -109,21 +109,18 @@ public struct PairedHostCheck: Sendable {
             throw error.whileFinding
         }
         guard first.response.status == 200, let info = try? ServerInfo(HostReply(first.response.body)),
-              let certificate = certificates[info.id], case .hostPort(.ipv4(let address), _)? = first.remote else {
-            throw .notFound
-        }
+              let certificate = certificates[info.id], let address = AnsweringHost(given: host, remote: first.remote)
+        else { throw .notFound }
 
         let paired: PairedServerInfo
         do throws(ExchangeError) {
-            paired = try await PairedServerInfo.read(from: .ipv4(address),
-                                                     header: HostAddress.dotted(address.rawValue),
-                                                     port: info.httpsPort,
+            paired = try await PairedServerInfo.read(at: address, port: info.httpsPort,
                                                      tls: PinnedTLS(identity: tls, server: certificate),
                                                      timeout: requestTimeout)
         } catch {
             throw error.whileFinding
         }
-        guard paired.id == info.id, paired.httpsPort == info.httpsPort, paired.localAddress == address.rawValue else {
+        guard paired.id == info.id, paired.httpsPort == info.httpsPort, paired.localAddress == address.ipv4 else {
             throw .notFound
         }
         return paired
@@ -142,14 +139,14 @@ extension PairedHost {
 }
 
 extension PairedServerInfo {
-    /// Reads `/serverinfo` from the Mac's TLS listener at `host` and `port`,
-    /// presenting this device's identity and accepting only the Mac's
-    /// certificate, as `tls` says. `header` is the Host header's host part.
-    static func read(from host: NWEndpoint.Host, header: String, port: UInt16, tls: PinnedTLS,
+    /// Reads `/serverinfo` from the Mac's TLS listener on `port` at the IPv4
+    /// address that answered `address`, presenting this device's identity
+    /// and accepting only the Mac's certificate, as `tls` says.
+    static func read(at address: AnsweringHost, port: UInt16, tls: PinnedTLS,
                      timeout: Duration) async throws(ExchangeError) -> PairedServerInfo {
-        let reply = try await HTTPExchange.send(HTTPRequest.get("/serverinfo", [], host: header, port: port),
-                                                to: .hostPort(host: host, port: NWEndpoint.Port(rawValue: port) ?? .any),
-                                                tls: tls, timeout: timeout, limit: ServerInfo.limit)
+        let reply = try await HTTPExchange.send(HTTPRequest.get("/serverinfo", [], host: address.dotted, port: port),
+                                                to: address.endpoint(port), tls: tls, timeout: timeout,
+                                                limit: ServerInfo.limit)
         guard reply.response.status == 200 else { throw .invalidReply }
         return try PairedServerInfo(HostReply(reply.response.body))
     }
