@@ -27,4 +27,19 @@ public struct HostAddress: Sendable, Hashable, Codable {
     static func dotted(_ bytes: Data) -> String {
         bytes.map(String.init).joined(separator: ".")
     }
+
+    /// The IPv4 address `text` in network byte order, if it is written as
+    /// the host writes one: four decimal numbers from 0 to 255 without
+    /// leading zeros, separated by dots.
+    static func ipv4(_ text: String) -> Data? {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var address = Data()
+        for part in parts {
+            guard part.utf8.allSatisfy({ (0x30...0x39).contains($0) }), part == "0" || part.first != "0",
+                  let byte = UInt8(part) else { return nil }
+            address.append(byte)
+        }
+        return address
+    }
 }

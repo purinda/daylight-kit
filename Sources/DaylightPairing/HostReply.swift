@@ -60,17 +60,24 @@ struct ServerInfo: Equatable {
     let id: UUID
     /// The port of the host's TLS listener, which confirms a pairing.
     let httpsPort: UInt16
+    /// The one IPv4 address the host serves on, in network byte order.
+    /// Nothing authenticates it either: it only stops early an exchange
+    /// that the check over TLS would refuse.
+    let localAddress: Data
 
-    /// Refuses a reply without a name, whose `uniqueid` is not a UUID, or
-    /// whose `HttpsPort` is missing, zero or not a port number.
+    /// Refuses a reply without a name, whose `uniqueid` is not a UUID, whose
+    /// `HttpsPort` is missing, zero or not a port number, or whose `LocalIP`
+    /// is not an IPv4 address as the host writes one.
     init(_ reply: HostReply) throws(ExchangeError) {
         guard reply.status == 200, let name = reply.field("hostname"),
               let uuid = reply.field("uniqueid").flatMap(UUID.init(uuidString:)), let port = reply.field("HttpsPort"),
               (1...5).contains(port.utf8.count), port.utf8.allSatisfy({ (0x30...0x39).contains($0) }),
-              let number = UInt16(port), number != 0 else { throw .invalidReply }
+              let number = UInt16(port), number != 0,
+              let address = reply.field("LocalIP").flatMap(HostAddress.ipv4) else { throw .invalidReply }
         self.name = name
         self.id = uuid
         httpsPort = number
+        localAddress = address
     }
 }
 
@@ -87,33 +94,18 @@ struct PairedServerInfo: Equatable {
     /// The one IPv4 address the host serves on, in network byte order.
     let localAddress: Data
 
-    /// Refuses anything ``ServerInfo`` refuses, and a reply that does not
-    /// say the host trusts this device (`PairStatus` 1), that is not from
-    /// the version of the Daylight host this kit speaks
-    /// (`DaylightHostVersion` 1), or whose `LocalIP` is not an IPv4 address
-    /// as the host writes one.
+    /// Refuses anything ``ServerInfo`` refuses, including a `LocalIP` that
+    /// is not an IPv4 address as the host writes one, and a reply that does
+    /// not say the host trusts this device (`PairStatus` 1) or that is not
+    /// from the version of the Daylight host this kit speaks
+    /// (`DaylightHostVersion` 1).
     init(_ reply: HostReply) throws(ExchangeError) {
         let info = try ServerInfo(reply)
-        guard reply.field("PairStatus") == "1", reply.field("DaylightHostVersion") == "1",
-              let address = reply.field("LocalIP").flatMap(Self.ipv4) else { throw .invalidReply }
+        guard reply.field("PairStatus") == "1", reply.field("DaylightHostVersion") == "1" else { throw .invalidReply }
         name = info.name
         id = info.id
         httpsPort = info.httpsPort
-        localAddress = address
-    }
-
-    /// Four decimal numbers from 0 to 255 without leading zeros, separated
-    /// by dots: how the host writes its address.
-    private static func ipv4(_ text: String) -> Data? {
-        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
-        var address = Data()
-        for part in parts {
-            guard part.utf8.allSatisfy({ (0x30...0x39).contains($0) }), part == "0" || part.first != "0",
-                  let byte = UInt8(part) else { return nil }
-            address.append(byte)
-        }
-        return address
+        localAddress = info.localAddress
     }
 }
 

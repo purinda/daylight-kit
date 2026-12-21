@@ -41,9 +41,10 @@ struct HostReplyTests {
 
     /// A `/serverinfo` reply that a test breaks in one way.
     private func serverInfo(id: String? = "02468ace-1357-4bdf-bdef-0123456789ab", port: String? = "47984",
-                            status: String = "200") -> String {
+                            localIP: String? = "127.0.0.1", status: String = "200") -> String {
         "<root status_code=\"\(status)\"><hostname>Mac</hostname>" + (id.map { "<uniqueid>\($0)</uniqueid>" } ?? "")
-            + (port.map { "<HttpsPort>\($0)</HttpsPort>" } ?? "") + "</root>"
+            + (port.map { "<HttpsPort>\($0)</HttpsPort>" } ?? "")
+            + (localIP.map { "<LocalIP>\($0)</LocalIP>" } ?? "") + "</root>"
     }
 
     @Test func readsTheHostsServerInfo() throws {
@@ -51,6 +52,7 @@ struct HostReplyTests {
         #expect(info.name == "Büro & <Lab>")
         #expect(info.id == UUID(uuidString: "02468ace-1357-4bdf-bdef-0123456789ab"))
         #expect(info.httpsPort == 47984)
+        #expect(info.localAddress == Data([127, 0, 0, 1]))
     }
 
     @Test func refusesServerInfoWithoutAUsablePort() throws {
@@ -110,16 +112,23 @@ struct HostReplyTests {
     }
 
     @Test func readsTheMacsAddressOnlyAsTheHostWritesIt() throws {
-        func address(_ text: String) throws(ExchangeError) -> Data {
-            try pairedInfo(replacing: "<LocalIP>127.0.0.1</LocalIP>", with: "<LocalIP>\(text)</LocalIP>").localAddress
+        // Each reply gives the address the Mac serves on, and both read it
+        // the same way.
+        func addresses(_ text: String) throws(ExchangeError) -> [Data] {
+            [try ServerInfo(reply(serverInfo(localIP: text))).localAddress,
+             try pairedInfo(replacing: "<LocalIP>127.0.0.1</LocalIP>", with: "<LocalIP>\(text)</LocalIP>").localAddress]
         }
-        #expect(try address("192.168.31.7") == Data([192, 168, 31, 7]))
-        #expect(try address("0.10.100.255") == Data([0, 10, 100, 255]))
+        #expect(try addresses("192.168.31.7") == [Data([192, 168, 31, 7]), Data([192, 168, 31, 7])])
+        #expect(try addresses("0.10.100.255") == [Data([0, 10, 100, 255]), Data([0, 10, 100, 255])])
         for text in ["", "localhost", "::1", "127.0.0", "127.0.0.1.1", "127..0.1", "127.0.0.", "127.0.0.256",
                      "127.0.0.01", "127.0.0.0001", "127.0.0.-1", "127.0.0.+1", " 127.0.0.1", "127.0.0.1 ",
                      "0x7f.0.0.1", "127.1", "１２７.0.0.1"] {
-            #expect(throws: ExchangeError.invalidReply, "\(text)") { try address(text) }
+            #expect(throws: ExchangeError.invalidReply, "\(text)") { try ServerInfo(reply(serverInfo(localIP: text))) }
+            #expect(throws: ExchangeError.invalidReply, "\(text)") {
+                try pairedInfo(replacing: "<LocalIP>127.0.0.1</LocalIP>", with: "<LocalIP>\(text)</LocalIP>")
+            }
         }
+        #expect(throws: ExchangeError.invalidReply) { try ServerInfo(reply(serverInfo(localIP: nil))) }
     }
 
     @Test func readsEachWayAPairingStepEnds() throws {

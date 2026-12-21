@@ -14,9 +14,10 @@ private func reply(_ fields: String, paired: Int = 1) -> String {
 
 /// A `/serverinfo` reply, valid until a test breaks it in one way.
 private func serverInfo(id: String? = "02468ace-1357-4bdf-bdef-0123456789ab", port: String? = "1",
-                        padding: String = "") -> String {
+                        localIP: String? = "127.0.0.1", padding: String = "") -> String {
     "<root status_code=\"200\"><hostname>Mac</hostname>" + (id.map { "<uniqueid>\($0)</uniqueid>" } ?? "")
-        + (port.map { "<HttpsPort>\($0)</HttpsPort>" } ?? "") + padding + "</root>"
+        + (port.map { "<HttpsPort>\($0)</HttpsPort>" } ?? "")
+        + (localIP.map { "<LocalIP>\($0)</LocalIP>" } ?? "") + padding + "</root>"
 }
 
 /// The ID of another Mac.
@@ -253,6 +254,8 @@ struct PairingClientTests {
         .body(.serverInfo, serverInfo(port: "65536")),
         .body(.serverInfo, serverInfo(id: nil)),
         .body(.serverInfo, serverInfo(id: "Studio")),
+        .body(.serverInfo, serverInfo(localIP: nil)),
+        .body(.serverInfo, serverInfo(localIP: "Studio")),
         .body(.serverInfo, serverInfo(padding: String(repeating: " ", count: ServerInfo.limit))),
         .raw(.serverInfo, SyntheticHost.response("404 Not Found", serverInfo())),
         .raw(.serverInfo, Data("SSH-2.0-OpenSSH_9.6\r\n".utf8)),
