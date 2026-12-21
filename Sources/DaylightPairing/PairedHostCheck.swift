@@ -50,6 +50,24 @@ public struct PairedHostCheck: Sendable {
         self.requestTimeout = requestTimeout
     }
 
+    /// Looks for the Mac of `host` where this device last reached it: at
+    /// its address's ``HostAddress/host`` first, then, if the Mac was not
+    /// found there, at its ``HostAddress/lastIPv4`` unless that is the same
+    /// text. Returns the pairing with the name the Mac now gives, and with
+    /// the IPv4 address that answered. The address as given stays.
+    public func find(_ host: PairedHost) async throws(HostCheckError) -> PairedHost {
+        let address = host.address
+        let certificates = [host.hostID: host.certificate]
+        let info: PairedServerInfo
+        do throws(HostCheckError) {
+            info = try await confirm(among: certificates, host: address.host, port: address.port)
+        } catch .notFound {
+            guard let last = address.lastIPv4, last != address.host else { throw .notFound }
+            info = try await confirm(among: certificates, host: last, port: address.port)
+        }
+        return host.found(info, at: address.host, port: address.port)
+    }
+
     /// Looks at a host that Bonjour found for any of the Macs in `hosts`.
     /// See ``find(among:host:port:)``.
     public func find(among hosts: [PairedHost], at discovered: DiscoveredHost) async throws(HostCheckError) -> PairedHost {

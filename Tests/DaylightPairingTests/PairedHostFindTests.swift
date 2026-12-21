@@ -1,6 +1,7 @@
 import DaylightIdentity
 import Foundation
 import Testing
+import os
 @testable import DaylightPairing
 
 /// Runs `body`, keeping its typed error.
@@ -97,5 +98,106 @@ struct PairedHostFindTests {
         } == .failure(.notFound))
         // The pin failed before this device presented its certificate.
         #expect(await host.clientCertificates() == [identity.certificate])
+    }
+
+    // MARK: Where this device last reached the Mac
+
+    @Test(.timeLimit(.minutes(1))) func findsAPairedMacWhereItLastAnswered() async throws {
+        let host = try await SyntheticHost()
+        defer { host.stop() }
+        let identity = try DeviceIdentity.generate()
+        let client = PairingClient(identity: identity, approvalWindow: .seconds(30), requestTimeout: .seconds(10))
+        let pairing = Task { try await client.pair(host: "localhost", port: host.httpPort, pin: PairingPIN("1234")!) }
+        await host.wait(for: .held)
+        host.decide(pin: "1234")
+        let paired = try await pairing.value
+        let check = PairedHostCheck(identity: identity)
+        #expect(try await outcome { () async throws(HostCheckError) in try await check.find(paired) }.get() == paired)
+        // By name, then over TLS to the address that answered.
+        #expect(await host.hostHeaders().suffix(2) == ["localhost:\(host.httpPort)", "127.0.0.1:\(host.httpsPort)"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func followsTheMacsNameAndIPv4Address() async throws {
+        let identity = try DeviceIdentity.generate()
+        let mac = try SyntheticHost.Mac.make()
+        let host = try await SyntheticHost(mac: mac, trusting: [identity.certificate])
+        defer { host.stop() }
+        let stored = try pairing(with: mac, as: identity, address: HostAddress(host: "localhost", port: host.httpPort))
+        let check = PairedHostCheck(identity: identity)
+        let found = try await outcome { () async throws(HostCheckError) in try await check.find(stored) }.get()
+        #expect(found.name == "Studio Mac")
+        #expect(found.address == HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func triesTheLastIPv4AddressWhenTheNameDoesNotLeadToTheMac() async throws {
+        let identity = try DeviceIdentity.generate()
+        let mac = try SyntheticHost.Mac.make()
+        // The first host to answer, by name, is another Mac.
+        let calls = OSAllocatedUnfairLock(initialState: 0), id = mac.id
+        let host = try await SyntheticHost(fault: .rewrite(.serverInfo) { body in
+            calls.withLock { $0 += 1; return $0 } == 1 ? body.replacingOccurrences(of: id, with: otherID) : body
+        }, mac: mac, trusting: [identity.certificate])
+        defer { host.stop() }
+        let address = HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1")
+        let stored = try pairing(with: mac, as: identity, address: address)
+        let check = PairedHostCheck(identity: identity)
+        let found = try await outcome { () async throws(HostCheckError) in try await check.find(stored) }.get()
+        // It keeps the name as given, to try first again next time.
+        #expect(found.address == address)
+        #expect(await host.hostHeaders() == ["localhost:\(host.httpPort)", "127.0.0.1:\(host.httpPort)",
+                                             "127.0.0.1:\(host.httpsPort)"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func triesTheSameAddressOnce() async throws {
+        let identity = try DeviceIdentity.generate()
+        let mac = try SyntheticHost.Mac.make(), id = mac.id
+        let host = try await SyntheticHost(fault: .rewrite(.serverInfo) { $0.replacingOccurrences(of: id, with: otherID) },
+                                           mac: mac, trusting: [identity.certificate])
+        defer { host.stop() }
+        let stored = try pairing(with: mac, as: identity,
+                                 address: HostAddress(host: "127.0.0.1", port: host.httpPort, lastIPv4: "127.0.0.1"))
+        let check = PairedHostCheck(identity: identity)
+        #expect(await outcome { () async throws(HostCheckError) in try await check.find(stored) } == .failure(.notFound))
+        #expect(await host.requests() == ["/serverinfo"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func neverShowsThisDeviceToAnImpostorAtTheRememberedAddress() async throws {
+        // The impostor claims the paired Mac's ID and would trust this
+        // device, at both the name and the IPv4 address this device
+        // remembers. It records every client certificate that reaches it.
+        let mac = try SyntheticHost.Mac.make()
+        let impostor = try SyntheticHost.Mac.make(id: mac.id)
+        let identity = try DeviceIdentity.generate()
+        let host = try await SyntheticHost(mac: impostor, trusting: [identity.certificate])
+        defer { host.stop() }
+        let address = HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1")
+        let check = PairedHostCheck(identity: identity)
+        let stored = try pairing(with: mac, as: identity, address: address)
+        #expect(await outcome { () async throws(HostCheckError) in try await check.find(stored) } == .failure(.notFound))
+        // At each address the pin failed before this device sent its
+        // certificate or a request over TLS.
+        #expect(await host.clientCertificates().isEmpty)
+        #expect(await host.requests() == ["/serverinfo", "/serverinfo"])
+        // Had this device paired with that Mac, its certificate would have
+        // arrived.
+        let impostorPairing = try pairing(with: impostor, as: identity, address: address)
+        _ = try await outcome { () async throws(HostCheckError) in try await check.find(impostorPairing) }.get()
+        #expect(await host.clientCertificates() == [identity.certificate])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingContactsNoHost() async throws {
+        let identity = try DeviceIdentity.generate()
+        let mac = try SyntheticHost.Mac.make()
+        let host = try await SyntheticHost(mac: mac, trusting: [identity.certificate])
+        defer { host.stop() }
+        let stored = try pairing(with: mac, as: identity,
+                                 address: HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1"))
+        let check = PairedHostCheck(identity: identity)
+        let finding = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await outcome { () async throws(HostCheckError) in try await check.find(stored) }
+        }
+        #expect(await finding.value == .failure(.cancelled))
+        #expect(await host.requests().isEmpty)
     }
 }

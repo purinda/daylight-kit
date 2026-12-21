@@ -18,7 +18,7 @@ decision before the first release.
 | `DaylightWire` | Ready | Big-endian readers and writers for fixed-layout messages. |
 | `DaylightIdentity` | Ready | The device's RSA-2048 key and self-signed certificate, the label a Mac shows for it, the pair ID, and RSA-PSS signatures bound to a pair, sender and purpose. For the kit's own modules: the pairing secret's signature and a TLS identity. |
 | `DaylightAccount` | Partly ready | The host directory, signed wake requests, and checking and ending the account session. Native Sign in with Apple and account deletion wait for their coordinator routes. |
-| `DaylightPairing` | Partly ready | Bonjour search for Daylight hosts on the local network, and PIN pairing with a host, which pins the host's certificate and reads its ID and name over that pinned connection, and finding which paired Mac answers at an address, such as one Bonjour found, once it proves itself over pinned TLS. Finding a paired Mac at its remembered address is next. |
+| `DaylightPairing` | Partly ready | Bonjour search for Daylight hosts on the local network; PIN pairing with a host, which pins the host's certificate and reads its ID and name over that pinned connection; and finding a paired Mac where it last answered, by name first, or at an address such as one Bonjour found, only once it proves itself over pinned TLS. Telling a Daylight Mac from other GameStream hosts before pairing waits on a decision. |
 | `DaylightDirect` | Planned | Rendezvous, signed claims, QUIC with pinned TLS 1.3, control protocol. |
 | `DaylightMedia` | Planned | Video and audio receive, repair and decode. |
 | `DaylightInput` | Planned | Pointer, keyboard and text input payloads. |
