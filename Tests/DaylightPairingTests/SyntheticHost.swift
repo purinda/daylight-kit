@@ -8,11 +8,29 @@ import Security
 /// host's `HostPairing`, `ControlListener` and `HostRequestListener`. It
 /// runs the whole exchange with its own arithmetic, so it shares no code
 /// with the client it tests, and a test can make it go wrong in one chosen
-/// way.
+/// way. Like the host, it trusts the devices it has paired with, and tells
+/// them more in `/serverinfo` over TLS.
 final class SyntheticHost: @unchecked Sendable {
+    /// What makes a host the same Mac across its runs and addresses: its
+    /// key, its certificate and its ID.
+    struct Mac {
+        let key: SecKey
+        let certificate: Data
+        let id: String
+
+        /// A new Mac, with the ID from the host's fixtures unless `id` says
+        /// otherwise.
+        static func make(id: String = "02468ace-1357-4bdf-bdef-0123456789ab") throws -> Mac {
+            let (key, der) = try TestCertificates.rsa(bits: 2048)
+            return Mac(key: key, certificate: der, id: id)
+        }
+    }
+
     /// The host's replies, named for the request each answers.
     enum Step: Sendable, Equatable {
         case serverInfo, certificate, challenge, secret, proof, confirm
+        /// `/serverinfo` over TLS.
+        case pairedServerInfo
     }
 
     enum Fault: Sendable {
@@ -58,6 +76,8 @@ final class SyntheticHost: @unchecked Sendable {
     }
 
     let certificate: Data
+    /// The host's ID, which `/serverinfo` gives.
+    let id: String
     private(set) var httpPort: UInt16 = 0
     private(set) var httpsPort: UInt16 = 0
     private let queue = DispatchQueue(label: "SyntheticHost")
@@ -73,11 +93,18 @@ final class SyntheticHost: @unchecked Sendable {
     private var paths: [String] = []
     private var authorities: [String] = []
     private var waiters: [(Event, CheckedContinuation<Void, Never>)] = []
+    /// The certificates of the devices this host trusts.
+    private var trusted: Set<Data>
 
-    init(fault: Fault? = nil) async throws {
-        let (key, der) = try TestCertificates.rsa(bits: 2048)
+    /// A host that is `mac`, or a new Mac, and that already trusts the
+    /// devices with these certificates.
+    init(fault: Fault? = nil, mac: Mac? = nil, trusting devices: [Data] = []) async throws {
+        let mac = try mac ?? Mac.make()
+        let (key, der) = (mac.key, mac.certificate)
         self.fault = fault
         certificate = der
+        id = mac.id
+        trusted = Set(devices)
         if case .secretSignedByAnotherKey = fault {
             secretKey = try TestCertificates.rsa(bits: 2048).key
         } else {
@@ -105,6 +132,16 @@ final class SyntheticHost: @unchecked Sendable {
     func stop() {
         http.cancel()
         https.cancel()
+    }
+
+    /// Stops trusting a device, as the Mac's owner can.
+    func forget(_ device: Data) async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                trusted.remove(device)
+                continuation.resume()
+            }
+        }
     }
 
     /// Answers the waiting request as the Mac's owner would: Pair with
@@ -179,6 +216,9 @@ final class SyntheticHost: @unchecked Sendable {
         let security = options.securityProtocolOptions
         sec_protocol_options_set_local_identity(security, sec_identity_create(identity)!)
         sec_protocol_options_set_min_tls_protocol_version(security, .TLSv12)
+        // As the host does: every connection presents its certificate again.
+        sec_protocol_options_set_tls_resumption_enabled(security, false)
+        sec_protocol_options_set_tls_tickets_enabled(security, false)
         sec_protocol_options_set_peer_authentication_required(security, true)
         sec_protocol_options_set_verify_block(security, { _, trust, complete in
             let chain = SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue())
@@ -242,9 +282,21 @@ final class SyntheticHost: @unchecked Sendable {
         switch request.path {
         case "/serverinfo" where !secure:
             let body = "<root status_code=\"200\"><hostname>Studio Mac</hostname>"
-                + "<uniqueid>02468ace-1357-4bdf-bdef-0123456789ab</uniqueid><LocalIP>127.0.0.1</LocalIP>"
+                + "<uniqueid>\(id)</uniqueid><LocalIP>127.0.0.1</LocalIP>"
                 + "<HttpsPort>\(httpsPort)</HttpsPort><PairStatus>0</PairStatus></root>"
             reply(.serverInfo, body, on: connection)
+        case "/serverinfo":
+            // As the host does, check the peer again, in case the Mac forgot
+            // it after its handshake.
+            guard let peer = Self.peerCertificate(connection), permitsTLS(peer) else { return connection.cancel() }
+            guard trusted.contains(peer) else {
+                return reply(.pairedServerInfo, "<root status_code=\"401\"/>", on: connection)
+            }
+            let body = "<root status_code=\"200\"><hostname>Studio Mac</hostname>"
+                + "<uniqueid>\(id)</uniqueid><LocalIP>127.0.0.1</LocalIP>"
+                + "<HttpsPort>\(httpsPort)</HttpsPort><PairStatus>1</PairStatus>"
+                + "<DaylightHostVersion>1</DaylightHostVersion></root>"
+            reply(.pairedServerInfo, body, on: connection)
         case "/unpair" where !secure:
             if let id = query["uniqueid"], id == client?.id {
                 // As the host's clearPending does, answer a waiting request.
@@ -297,9 +349,11 @@ final class SyntheticHost: @unchecked Sendable {
         }
     }
 
+    /// As the host's `permitsTLS`: the device confirming a pairing, and the
+    /// devices it trusts.
     private func permitsTLS(_ leaf: Data) -> Bool {
-        guard case .confirm(let client) = state else { return false }
-        return client.der == leaf
+        if case .confirm(let client) = state, client.der == leaf { return true }
+        return trusted.contains(leaf)
     }
 
     private func hold(_ query: [String: String], on connection: NWConnection, ended: Bool) {
@@ -360,6 +414,7 @@ final class SyntheticHost: @unchecked Sendable {
         case .confirm(let client):
             guard peer == client.der, query["phrase"] == "pairchallenge" else { break }
             state = .idle
+            trusted.insert(client.der)
             record(.trusted(client.der))
             return (step, Self.paired(true))
         case .idle, .waiting:

@@ -126,6 +126,47 @@ struct PairingConnectionTests {
         #expect(await host.history() == [.held])
     }
 
+    /// A new device: its TLS identity and its certificate.
+    private func makeDevice() throws -> (tls: SecIdentity, certificate: Data) {
+        let identity = try DeviceIdentity.generate()
+        return (try identity.tlsIdentity(), identity.certificate)
+    }
+
+    /// `/serverinfo` over the host's TLS listener, presenting `device` and
+    /// accepting only the host's certificate.
+    private func pairedServerInfo(_ host: SyntheticHost,
+                                  as device: SecIdentity) async throws(ExchangeError) -> HTTPExchange.Reply {
+        try await HTTPExchange.send(HTTPRequest.get("/serverinfo", [], host: "127.0.0.1", port: host.httpsPort),
+                                    to: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: host.httpsPort)!),
+                                    tls: PinnedTLS(identity: device, server: host.certificate), timeout: .seconds(10))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func readsWhatTheMacTellsADeviceItTrusts() async throws {
+        let device = try makeDevice()
+        let host = try await SyntheticHost(trusting: [device.certificate])
+        defer { host.stop() }
+        let reply = try await pairedServerInfo(host, as: device.tls)
+        #expect(reply.response.status == 200)
+        let info = try PairedServerInfo(HostReply(reply.response.body))
+        #expect(info.name == "Studio Mac")
+        #expect(info.id == UUID(uuidString: host.id))
+        #expect(info.httpsPort == host.httpsPort)
+        #expect(info.localAddress == Data([127, 0, 0, 1]))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theMacTurnsAwayADeviceItDoesNotTrust() async throws {
+        let device = try makeDevice()
+        let host = try await SyntheticHost(trusting: [device.certificate])
+        defer { host.stop() }
+        let stranger = try makeDevice()
+        await #expect(throws: ExchangeError.connection) { try await pairedServerInfo(host, as: stranger.tls) }
+        _ = try await pairedServerInfo(host, as: device.tls)
+        await host.forget(device.certificate)
+        await #expect(throws: ExchangeError.connection) { try await pairedServerInfo(host, as: device.tls) }
+        // The host read neither refused request.
+        #expect(await host.requests() == ["/serverinfo"])
+    }
+
     @Test func waitsOnlyForLocalNetworkAccess() {
         func reaction(_ state: NWConnection.State, pinRejected: Bool = false,
                       denied: Bool = false) -> HTTPExchange.Reaction {

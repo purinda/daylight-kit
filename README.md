@@ -44,7 +44,7 @@ Record every file adapted from elsewhere here, for the licence review.
 | `DaylightPairing/HostReply.swift` | The replies in the Daylight host's `HostRuntime.swift` and `HostPairing.swift`, its `HostRoute.swift` for the one address it serves on, and its `Tests/DaylightHostingTests/ControlTests.swift`, which reads the host's ID as a UUID and its address as `LocalIP` | As above. |
 | `Tests/DaylightPairingTests/HostReplyTests.swift`, the two `/serverinfo` fixtures only | The Daylight host's `Tests/DaylightHostingTests/Fixtures/anonymous.xml` and `paired-busy.xml` | As above. |
 | `DaylightPairing/HTTPExchange.swift` | The Daylight host's `ControlListener.swift`, `HostRequestListener.swift` and `HostPairing.swift`, for one request per connection and how a held request is withdrawn | As above. |
-| `Tests/DaylightPairingTests/SyntheticHost.swift` | The Daylight host's `HostPairing.swift`, `HostRuntime.swift` and `ControlListener.swift` | As above. A test host with its own arithmetic, so it shares no code with the client it tests. |
+| `Tests/DaylightPairingTests/SyntheticHost.swift` | The Daylight host's `HostPairing.swift`, `HostRuntime.swift` and `ControlListener.swift`, and its `paired-busy.xml` fixture for what it tells a device it trusts | As above. A test host with its own arithmetic, so it shares no code with the client it tests. |
 | `DaylightPairing/PairingClient.swift`, `PairedHost.swift` | The Daylight host's `HostPairing.swift` and the replies in `HostRuntime.swift` | As above. The client side of the exchange was worked out from the host's side and its tests. The Mac app relies on moonlight-common-c for its client side, and none of it was opened. |
 
 Everything else was written for the kit.
