@@ -17,9 +17,9 @@ decision before the first release.
 |---|---|---|
 | `DaylightWire` | Ready | Readers and writers for fixed-layout messages: big-endian, and little-endian for the fields that need it. |
 | `DaylightIdentity` | Ready | The device's RSA-2048 key and self-signed certificate, the label a Mac shows for it, the pair ID, and RSA-PSS signatures bound to a pair, sender and purpose. For the kit's own modules: the pairing secret's signature and a TLS identity. |
-| `DaylightAccount` | Partly ready | The host directory, signed wake requests, and checking and ending the account session. Native Sign in with Apple and account deletion wait for their coordinator routes. |
+| `DaylightAccount` | Partly ready | The host directory, relaying wake requests to a host, and checking and ending the account session. Native Sign in with Apple and account deletion wait for their coordinator routes. |
 | `DaylightPairing` | Partly ready | Bonjour search for Daylight hosts on the local network; PIN pairing with a host, which pins the host's certificate and reads its ID and name over that pinned connection; finding a paired Mac where it last answered, by name first, or at an address such as one Bonjour found, only once it proves itself over pinned TLS; and saying what answers at an address: a paired Mac once it proves itself, or else the ID and name the host claims, which prove nothing. All of them go on only where the address leads straight to the host: the host's own IPv4 address, or a name that leads to it, never a router's forwarded port or an IPv6 address. Telling a Daylight Mac from other GameStream hosts before pairing waits on a decision. |
-| `DaylightDirect` | Planned | Rendezvous, signed claims, QUIC with pinned TLS 1.3, control protocol. |
+| `DaylightDirect` | Partly ready | The direct connection to a host. Ready: signed wake requests. Planned: asking a host on this network, QUIC with pinned TLS 1.3, the control protocol, and rendezvous over the internet. |
 | `DaylightMedia` | Planned | Video and audio receive, repair and decode. |
 | `DaylightInput` | Ready | Input messages for a Daylight host, byte for byte as its decoder reads them: the pointer's position and movement, mouse buttons, scrolling by notches or points, and keys by their USB HID usage, alone or as one press with its modifier keys held around it, or by the character a key types on the Mac's own layout, for shortcuts. Scrolling keeps what is too small to send for the next scroll, and never lets the host take a scroll by points for notches. Text is typed exactly as given on any keyboard layout, by hosts newer than 1.3.0. |
 | `DaylightSharing` | Planned | Clipboard and files on the connection's extra stream. |
@@ -33,7 +33,7 @@ Record every file adapted from elsewhere here, for the licence review.
 | Kit file | Adapted from | Note |
 |---|---|---|
 | `DaylightAccount/Coordinator.swift`, `DirectoryClient.swift`, `AccountSessionClient.swift` | The Daylight Mac app's `AccountDiscovery.swift`, `ConnectionRequests.swift` and `AppleAccountAPI.swift` | Nerdstorm's own code with a single author and no third-party code. The Mac repository is published under GPL-3.0. |
-| `DaylightAccount/WakeRequest.swift` | The Daylight Mac app's `DirectWake.swift` | As above. |
+| `DaylightDirect/WakeRequest.swift` | The Daylight Mac app's `DirectWake.swift` | As above. |
 | `DaylightPairing/DiscoveredHost.swift`, `HostSearch.swift` | The Daylight Mac app's `ComputerDiscovery.swift`, and the host's `HostDiscovery.swift` for what a host publishes | As above. Host name checks, the display name, and one entry per Mac across interfaces. |
 | `DaylightPairing/BonjourBrowser.swift` | The Daylight Mac app's `Bonjour.swift` | As above. The DNS-SD resolve and its callback context. Browsing uses `NWBrowser` instead. |
 | `DaylightIdentity/DeviceIdentity.swift`, `nameOnMac` only | The Daylight host's `HostPanelModel.swift` (`HostDevice.name(for:)`) | As above. The label a Mac shows for a pairing device, computed the same way. |

@@ -3,10 +3,11 @@ import DaylightWire
 import Foundation
 import Security
 
-/// A paired client's signed request that one host start a rendezvous with it.
-/// The account directory relays it without reading it. Only the host's own
+/// A paired client's signed request that one host connect with it. On the
+/// host's own network it goes straight to the host. Over the internet the
+/// account directory relays it without reading it. Only the host's own
 /// pairing record can verify it, and verifying it grants nothing but an
-/// attempt to rendezvous with that already paired, allowed device.
+/// attempt to connect with that already paired, allowed device.
 ///
 ///     0..<4      "DLW1"
 ///     4..<36     pair ID, from both pairing certificates
@@ -37,7 +38,8 @@ public struct WakeRequest: Equatable, Sendable {
 
     public var issued: Date { Date(timeIntervalSince1970: TimeInterval(issuedMilliseconds) / 1000) }
 
-    /// The client's request, ready for `DirectoryClient.requestConnection`.
+    /// The client's request, ready to send to the host or to
+    /// `DirectoryClient.requestConnection` in DaylightAccount.
     public static func make(by signer: PeerSigner, for host: UUID, at now: Date = Date()) throws -> Data {
         guard signer.role == .client else { throw Failure.untrusted }
         var nonce = Data(count: 16)
