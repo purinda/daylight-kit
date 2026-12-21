@@ -19,6 +19,9 @@ private func serverInfo(id: String? = "02468ace-1357-4bdf-bdef-0123456789ab", po
         + (port.map { "<HttpsPort>\($0)</HttpsPort>" } ?? "") + padding + "</root>"
 }
 
+/// The ID of another Mac.
+private let otherID = "13579bdf-0246-4ace-8bdf-0123456789ab"
+
 /// Whole pairings against the synthetic host on loopback, each ending one
 /// way.
 struct PairingClientTests {
@@ -61,19 +64,60 @@ struct PairingClientTests {
         #expect(paired.certificate == host.certificate)
         #expect(paired.pairID == PairID.derive(hostCertificate: host.certificate,
                                                clientCertificate: identity.certificate))
+        #expect(paired.hostID == UUID(uuidString: "02468ace-1357-4bdf-bdef-0123456789ab"))
         #expect(paired.name == "Studio Mac")
         #expect(await host.history() == [.held, .trusted(identity.certificate)])
-        #expect(await host.requests() == ["/serverinfo", "/pair", "/pair", "/pair", "/pair", "/pair"])
+        // Once paired, it asks the Mac over TLS what the Mac tells a device
+        // it trusts.
+        #expect(await host.requests() == ["/serverinfo", "/pair", "/pair", "/pair", "/pair", "/pair", "/serverinfo"])
+        #expect(await host.clientCertificates() == [identity.certificate, identity.certificate])
         #expect(await host.isIdle())
+    }
+
+    @Test(.timeLimit(.minutes(1))) func takesTheMacsNameFromWhatItSaysOverTLS() async throws {
+        let host = try await SyntheticHost(fault: .rewrite(.serverInfo) {
+            $0.replacingOccurrences(of: "Studio Mac", with: "Someone Else")
+        })
+        defer { host.stop() }
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "1234").get().name == "Studio Mac")
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        SyntheticHost.Fault.status(.pairedServerInfo, "404 Not Found"),
+        // What the Mac says to a device it does not trust.
+        .body(.pairedServerInfo, #"<root status_code="401"/>"#),
+        .rewrite(.pairedServerInfo) { $0.replacingOccurrences(of: "02468ace-1357-4bdf-bdef-0123456789ab", with: otherID) },
+        .rewrite(.pairedServerInfo) { $0.replacingOccurrences(of: "<PairStatus>1", with: "<PairStatus>0") },
+        .rewrite(.pairedServerInfo) { $0.replacingOccurrences(of: "<DaylightHostVersion>1</DaylightHostVersion>", with: "") },
+        .rewrite(.pairedServerInfo) { $0.replacingOccurrences(of: "<DaylightHostVersion>1", with: "<DaylightHostVersion>2") },
+    ])
+    func refusesAMacThatDoesNotConfirmThePairing(_ fault: SyntheticHost.Fault) async throws {
+        let host = try await SyntheticHost(fault: fault)
+        defer { host.stop() }
+        let identity = try DeviceIdentity.generate()
+        #expect(await run(host, as: identity, answer: "1234") == .failure(.unverified))
+        // The Mac keeps the pairing: withdrawing only cancels a waiting
+        // request.
+        #expect(await host.history() == [.held, .trusted(identity.certificate)])
+        #expect(await host.requests().suffix(2) == ["/serverinfo", "/unpair"])
+        #expect(await host.isIdle())
+    }
+
+    @Test(.timeLimit(.minutes(1))) func reportsAMacThatStopsAnsweringOnceItHasPaired() async throws {
+        let host = try await SyntheticHost(fault: .raw(.pairedServerInfo, Data()))
+        defer { host.stop() }
+        let identity = try DeviceIdentity.generate()
+        #expect(await run(host, as: identity, answer: "1234") == .failure(.unreachable))
+        #expect(await host.history() == [.held, .trusted(identity.certificate)])
+        #expect(await host.requests().suffix(2) == ["/serverinfo", "/unpair"])
     }
 
     @Test(.timeLimit(.minutes(1))) func sendsEveryStepToTheAddressThatFirstAnswered() async throws {
         let host = try await SyntheticHost()
         defer { host.stop() }
         _ = try await run(host, as: try DeviceIdentity.generate(), answer: "1234", address: "localhost").get()
-        let http = "127.0.0.1:\(host.httpPort)"
-        #expect(await host.hostHeaders() == ["localhost:\(host.httpPort)", http, http, http, http,
-                                             "127.0.0.1:\(host.httpsPort)"])
+        let http = "127.0.0.1:\(host.httpPort)", https = "127.0.0.1:\(host.httpsPort)"
+        #expect(await host.hostHeaders() == ["localhost:\(host.httpPort)", http, http, http, http, https, https])
     }
 
     @Test(.timeLimit(.minutes(1))) func reportsADeclineOnTheMac() async throws {

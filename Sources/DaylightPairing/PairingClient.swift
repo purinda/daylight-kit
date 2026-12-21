@@ -11,7 +11,8 @@ import Security
 /// Mac asks its owner to pair with that device. Its owner enters the PIN
 /// and chooses Pair & Allow or Pair Only, or chooses Decline. Both ends
 /// then prove they used the same PIN, and this device pins the Mac's
-/// certificate over the Mac's TLS listener.
+/// certificate over the Mac's TLS listener. Over that pinned connection it
+/// reads the Mac's ID and name.
 ///
 /// After the first reply every request goes to the IPv4 address that sent
 /// it. IPv4 is the only family a host listens on.
@@ -45,13 +46,22 @@ public struct PairingClient: Sendable {
     }
 
     /// Pairs with the host at `host`, a host name or IPv4 address, while
-    /// this device shows `pin`. Returns once the Mac has saved the pairing.
+    /// this device shows `pin`. Returns once the Mac has saved the pairing
+    /// and, over the pinned connection, has said that it trusts this
+    /// device, given the same ID as at first, and named the host version
+    /// this kit speaks.
     ///
     /// If the exchange fails after the request reached the Mac, the client
     /// withdraws it with `/unpair` before throwing, so the Mac's owner is
     /// not left with a stale request and a new attempt can start at once.
     /// Cancelling the task withdraws the request the same way and throws
     /// ``PairingError/cancelled``.
+    ///
+    /// Only that last check comes after the Mac saves the pairing. If it
+    /// fails, with ``PairingError/unreachable`` or
+    /// ``PairingError/unverified``, the Mac keeps the pairing, because
+    /// withdrawing only cancels a pending request, while this device
+    /// stores nothing.
     public func pair(host: String, port: UInt16 = Self.port, pin: PairingPIN) async throws(PairingError) -> PairedHost {
         guard !host.isEmpty, let target = NWEndpoint.Port(rawValue: port), port != 0 else { throw .noHost }
         let own: PairingCertificate
@@ -72,12 +82,12 @@ public struct PairingClient: Sendable {
         let run = Run(address: Address(reached: first.remote, fallback: host), port: port,
                       id: Hex.encode(try PairingCrypto.random(8)), requestTimeout: requestTimeout)
         do throws(PairingError) {
-            let certificate = try await run.exchange(identity: identity, own: own, pin: pin, info: info,
-                                                     approvalWindow: approvalWindow)
+            let (certificate, confirmed) = try await run.exchange(identity: identity, own: own, pin: pin, info: info,
+                                                                  approvalWindow: approvalWindow)
             return PairedHost(certificate: certificate,
                               pairID: PairID.derive(hostCertificate: certificate,
                                                     clientCertificate: identity.certificate),
-                              name: DiscoveredHost.displayName(info.name) ?? host)
+                              hostID: confirmed.id, name: DiscoveredHost.displayName(confirmed.name) ?? host)
         } catch {
             await run.withdraw()
             throw error
@@ -142,8 +152,10 @@ private struct Run: Sendable {
     let id: String
     let requestTimeout: Duration
 
+    /// Runs the exchange. Returns the Mac's certificate, and what the Mac
+    /// says over the pinned connection once it has saved the pairing.
     func exchange(identity: DeviceIdentity, own: PairingCertificate, pin: PairingPIN, info: ServerInfo,
-                  approvalWindow: Duration) async throws(PairingError) -> Data {
+                  approvalWindow: Duration) async throws(PairingError) -> (Data, PairedServerInfo) {
         let salt = try PairingCrypto.random(16)
         let crypto = PairingCrypto(salt: salt, pin: pin)
 
@@ -189,9 +201,21 @@ private struct Run: Sendable {
         // certificate.
         let tls: SecIdentity
         do throws(IdentityError) { tls = try identity.tlsIdentity() } catch { throw .failed }
-        _ = try await step([("phrase", "pairchallenge")], port: info.httpsPort,
-                           tls: PinnedTLS(identity: tls, server: host.der))
-        return host.der
+        let pinned = PinnedTLS(identity: tls, server: host.der)
+        _ = try await step([("phrase", "pairchallenge")], port: info.httpsPort, tls: pinned)
+
+        // 6. Over TLS pinned the same way, read what the Mac tells a device
+        // it trusts. The anonymous `/serverinfo` is not authenticated, so
+        // the Mac's ID and name come from here.
+        let confirmed: PairedServerInfo
+        do throws(ExchangeError) {
+            confirmed = try await PairedServerInfo.read(from: address.host, header: address.header,
+                                                        port: info.httpsPort, tls: pinned, timeout: requestTimeout)
+        } catch {
+            throw error.duringExchange(timedOut: .unreachable)
+        }
+        guard confirmed.id == info.id else { throw .unverified }
+        return (host.der, confirmed)
     }
 
     /// Asks the host to drop this attempt. Runs even when the caller was

@@ -29,8 +29,9 @@ public enum PairingError: Error, Equatable, Sendable {
     case wrongPIN
     /// The Mac could not be verified: its certificate is unusable, the
     /// secret it signed does not verify with that certificate, its TLS
-    /// listener presented another certificate, or a reply broke the
-    /// protocol.
+    /// listener presented another certificate, a reply broke the protocol,
+    /// or, once paired, it did not confirm over TLS that it trusts this
+    /// device, with the same ID and the host version this kit speaks.
     case unverified
     /// Local Network access is off for this app.
     case localNetworkDenied
