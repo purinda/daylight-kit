@@ -25,8 +25,13 @@ public enum MouseButton: Sendable, Hashable, CaseIterable {
 
 extension InputMessage {
     /// Presses `button` on the Mac, or releases it if `pressed` is false.
-    /// The host presses a button only while the pointer is over the
-    /// stream's picture.
+    ///
+    /// The host presses a button only while the pointer is over the picture
+    /// of the Mac's display: after a position over it, or a movement. So
+    /// send one before the first press. The host ignores a second press of
+    /// a button it holds, and a release of a button it does not hold. It
+    /// counts presses of one button close together in time and place as a
+    /// double or triple click.
     public static func button(_ button: MouseButton, pressed: Bool) -> InputMessage {
         InputMessage(pressed ? .buttonPressed : .buttonReleased) { $0.append(button.number) }
     }

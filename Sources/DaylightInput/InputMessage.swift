@@ -12,9 +12,10 @@ import Foundation
 ///   field least significant byte first, unlike every other field.
 /// - The fields, with integers big-endian.
 ///
-/// The host acts on a message only if every field is one it allows, so
-/// each way of making one either makes a message the host accepts or
-/// throws.
+/// The host's decoder drops a message unless every field is one it
+/// allows, so each way of making one either makes a message the decoder
+/// accepts or throws. The host can still ignore a message it accepts, as
+/// each way of making one says.
 public struct InputMessage: Sendable, Hashable {
     /// The message, ready for the control stream.
     public let bytes: Data

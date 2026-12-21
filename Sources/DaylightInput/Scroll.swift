@@ -14,6 +14,9 @@ extension InputMessage {
     /// scrolls by notches when an amount is a multiple of
     /// ``scrollPerNotch``, and keeps a precise scroll's remainder for the
     /// next one. An amount of zero throws ``InputMessageError/zero``.
+    ///
+    /// The host scrolls only while the pointer is over the picture of the
+    /// Mac's display, as for ``button(_:pressed:)``.
     public static func scroll(vertically amount: Int16) throws(InputMessageError) -> InputMessage {
         guard amount != 0 else { throw .zero }
         return InputMessage(.verticalScroll) { fields in
@@ -25,8 +28,8 @@ extension InputMessage {
     }
 
     /// Scrolls right by `amount`, or left if it is negative, in the units
-    /// of ``scroll(vertically:)``. An amount of zero throws
-    /// ``InputMessageError/zero``.
+    /// of ``scroll(vertically:)`` and only while the pointer is over the
+    /// picture. An amount of zero throws ``InputMessageError/zero``.
     public static func scroll(horizontally amount: Int16) throws(InputMessageError) -> InputMessage {
         guard amount != 0 else { throw .zero }
         return InputMessage(.horizontalScroll) { $0.appendBigEndian(amount) }
