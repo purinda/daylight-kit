@@ -50,4 +50,6 @@ public enum InputMessageError: Error, Equatable, Sendable {
     case outOfRange
     /// A movement or scroll of zero. The host refuses one.
     case zero
+    /// A key the host cannot press on a Mac, by its HID usage.
+    case unsupportedKey(Int)
 }
