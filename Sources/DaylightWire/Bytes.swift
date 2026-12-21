@@ -7,8 +7,8 @@ public enum WireError: Error, Equatable, Sendable {
     case malformed
 }
 
-/// Builds a fixed-layout message. Integers are written big-endian, as every
-/// Daylight protocol defines them.
+/// Builds a fixed-layout message. Integers are written big-endian, as
+/// Daylight's protocols define them, unless a field says otherwise.
 public struct ByteWriter: Sendable {
     public private(set) var data: Data
 
@@ -27,6 +27,12 @@ public struct ByteWriter: Sendable {
 
     public mutating func appendBigEndian<T: FixedWidthInteger>(_ value: T) {
         withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) }
+    }
+
+    /// Writes `value` least significant byte first, for the few fields
+    /// that a protocol defines that way.
+    public mutating func appendLittleEndian<T: FixedWidthInteger>(_ value: T) {
+        withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
     }
 
     public mutating func appendZeros(_ count: Int) {

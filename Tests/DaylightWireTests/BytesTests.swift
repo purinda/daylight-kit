@@ -14,6 +14,15 @@ struct BytesTests {
         #expect(writer.data == Data([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0, 0xAA, 0xBB]))
     }
 
+    @Test func writesIntegersLittleEndianWhereAFieldSaysSo() {
+        var writer = ByteWriter()
+        writer.appendBigEndian(UInt32(0x0102_0304))
+        writer.appendLittleEndian(UInt32(0x0102_0304))
+        writer.appendLittleEndian(UInt16(0x0506))
+        writer.appendLittleEndian(Int16(-2))
+        #expect(writer.data == Data([1, 2, 3, 4, 4, 3, 2, 1, 6, 5, 0xFE, 0xFF]))
+    }
+
     @Test func readsWhatWasWritten() throws {
         var writer = ByteWriter()
         writer.appendBigEndian(UInt16.max)
