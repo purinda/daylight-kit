@@ -21,6 +21,6 @@ let package = Package(
         .testTarget(name: "DaylightWireTests", dependencies: ["DaylightWire"]),
         .testTarget(name: "DaylightIdentityTests", dependencies: ["DaylightIdentity"]),
         .testTarget(name: "DaylightAccountTests", dependencies: ["DaylightAccount", "DaylightIdentity"]),
-        .testTarget(name: "DaylightPairingTests", dependencies: ["DaylightPairing"]),
+        .testTarget(name: "DaylightPairingTests", dependencies: ["DaylightPairing", "DaylightIdentity"]),
     ]
 )
