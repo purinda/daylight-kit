@@ -48,6 +48,6 @@ public enum InputMessageError: Error, Equatable, Sendable {
     /// A position lies outside its area, or the area is narrower or shorter
     /// than 2 or wider or taller than 32768.
     case outOfRange
-    /// A movement of zero. The host refuses one.
+    /// A movement or scroll of zero. The host refuses one.
     case zero
 }
