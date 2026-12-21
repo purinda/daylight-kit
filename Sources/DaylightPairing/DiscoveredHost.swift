@@ -65,13 +65,20 @@ public struct DiscoveredHost: Sendable, Hashable, Identifiable {
               !service.name.utf8.contains(0) else { throw .service }
         guard let host = Self.normalized(host) else { throw .host }
         guard port != 0 else { throw .port }
-        let separators = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
-        let name = service.name.components(separatedBy: separators).filter { !$0.isEmpty }.joined(separator: " ")
         self.id = service.name.lowercased()
-        self.name = name.isEmpty ? host : name
+        self.name = Self.displayName(service.name) ?? host
         self.host = host
         self.port = port
         self.txt = try TXTRecord(txt)
+    }
+
+    /// A name made for display: each run of white space or control
+    /// characters becomes one space, with none at either end. Nil if
+    /// nothing is left.
+    static func displayName(_ name: String) -> String? {
+        let separators = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        let words = name.components(separatedBy: separators).filter { !$0.isEmpty }
+        return words.isEmpty ? nil : words.joined(separator: " ")
     }
 
     private static func isLocalService(_ service: BonjourService) -> Bool {
