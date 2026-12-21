@@ -47,7 +47,7 @@ struct PairingClientTests {
         let client = client(identity, accepting: accepting)
         let pairing = Task {
             await outcome { () async throws(PairingError) in
-                try await client.pair(host: address, port: host.httpPort, pin: Self.pin)
+                try await client.pair(with: host.hostID, host: address, port: host.httpPort, pin: Self.pin)
             }
         }
         await host.wait(for: .held)
@@ -146,10 +146,44 @@ struct PairingClientTests {
         defer { host.stop() }
         let client = client(try DeviceIdentity.generate())
         let result = await outcome { () async throws(PairingError) in
-            try await client.pair(host: "localhost", port: host.httpPort, pin: Self.pin)
+            try await client.pair(with: host.hostID, host: "localhost", port: host.httpPort, pin: Self.pin)
         }
         #expect(result == .failure(.noHost))
         // The Mac never held a request, so nobody was asked for the PIN.
+        #expect(await host.requests() == ["/serverinfo"])
+        #expect(await host.history().isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func pairsWithTheMacWhereBonjourFoundIt() async throws {
+        let host = try await SyntheticHost()
+        defer { host.stop() }
+        let client = client(try DeviceIdentity.generate())
+        let found = try DiscoveredHost(service: BonjourService(name: "Studio Mac"), host: "127.0.0.1",
+                                       port: host.httpPort, txt: Data([0]))
+        let pairing = Task {
+            await outcome { () async throws(PairingError) in
+                try await client.pair(with: host.hostID, at: found, pin: Self.pin)
+            }
+        }
+        await host.wait(for: .held)
+        host.decide(pin: "1234")
+        let paired = try await pairing.value.get()
+        #expect(paired.hostID == host.hostID)
+        #expect(paired.address == HostAddress(host: "127.0.0.1", port: host.httpPort, lastIPv4: "127.0.0.1"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func refusesAnotherHostAtTheAddressBeforeThePIN() async throws {
+        // The Mac named was found at this address, but another host answers
+        // there now.
+        let host = try await SyntheticHost()
+        defer { host.stop() }
+        let client = client(try DeviceIdentity.generate())
+        let result = await outcome { () async throws(PairingError) in
+            try await client.pair(with: UUID(uuidString: otherID)!, host: "127.0.0.1", port: host.httpPort,
+                                  pin: Self.pin)
+        }
+        #expect(result == .failure(.noHost))
+        // Its owner was never asked for the PIN.
         #expect(await host.requests() == ["/serverinfo"])
         #expect(await host.history().isEmpty)
     }
@@ -163,7 +197,7 @@ struct PairingClientTests {
         defer { host.stop() }
         let client = client(try DeviceIdentity.generate())
         let result = await outcome { () async throws(PairingError) in
-            try await client.pair(host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
+            try await client.pair(with: host.hostID, host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
         }
         #expect(result == .failure(.noHost))
         #expect(await host.requests() == ["/serverinfo"])
@@ -190,7 +224,7 @@ struct PairingClientTests {
         // Long enough for the request to reach the host on a busy machine.
         let client = client(try DeviceIdentity.generate(), approvalWindow: .seconds(2))
         let result = await outcome { () async throws(PairingError) in
-            try await client.pair(host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
+            try await client.pair(with: host.hostID, host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
         }
         #expect(result == .failure(.expired))
         await expectWithdrawn(host)
@@ -284,7 +318,7 @@ struct PairingClientTests {
         host.stop()
         let client = client(try DeviceIdentity.generate())
         let result = await outcome { () async throws(PairingError) in
-            try await client.pair(host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
+            try await client.pair(with: host.hostID, host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
         }
         #expect(result == .failure(.noHost))
     }
@@ -311,7 +345,7 @@ struct PairingClientTests {
         defer { host.stop() }
         let client = client(try DeviceIdentity.generate())
         let result = await outcome { () async throws(PairingError) in
-            try await client.pair(host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
+            try await client.pair(with: host.hostID, host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
         }
         #expect(result == .failure(.noHost))
         #expect(await host.requests() == ["/serverinfo"])
@@ -320,10 +354,10 @@ struct PairingClientTests {
     @Test func refusesAnEmptyAddressOrPortZero() async throws {
         let client = PairingClient(identity: try DeviceIdentity.generate())
         #expect(await outcome { () async throws(PairingError) in
-            try await client.pair(host: "", pin: Self.pin)
+            try await client.pair(with: UUID(uuidString: otherID)!, host: "", pin: Self.pin)
         } == .failure(.noHost))
         #expect(await outcome { () async throws(PairingError) in
-            try await client.pair(host: "127.0.0.1", port: 0, pin: Self.pin)
+            try await client.pair(with: UUID(uuidString: otherID)!, host: "127.0.0.1", port: 0, pin: Self.pin)
         } == .failure(.noHost))
     }
 
@@ -333,7 +367,7 @@ struct PairingClientTests {
         let client = client(try DeviceIdentity.generate())
         let pairing = Task {
             await outcome { () async throws(PairingError) in
-                try await client.pair(host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
+                try await client.pair(with: host.hostID, host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
             }
         }
         await host.wait(for: .held)
@@ -349,7 +383,7 @@ struct PairingClientTests {
         let pairing = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return await outcome { () async throws(PairingError) in
-                try await client.pair(host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
+                try await client.pair(with: host.hostID, host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
             }
         }
         #expect(await pairing.value == .failure(.cancelled))

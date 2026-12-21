@@ -6,7 +6,8 @@
 public enum PairingError: Error, Equatable, Sendable {
     /// Nothing that speaks Daylight's pairing protocol answered at the
     /// address: nothing accepted the connection, nothing replied in time,
-    /// or the reply was not a Daylight host's. Also when the address does
+    /// or the reply was not a Daylight host's. Also when the host that
+    /// answered is not the Mac that pairing named, and when the address does
     /// not lead straight to the Mac: it is a name other than a `.local`
     /// name, or the Mac serves on an address other than the one that
     /// answered, as behind a router that forwards to it. Either way the

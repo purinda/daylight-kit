@@ -7,12 +7,17 @@ import Security
 /// host's GameStream pairing routes.
 ///
 /// The app shows a ``PairingPIN`` and its device's
-/// `DeviceIdentity/nameOnMac`, then calls ``pair(host:port:pin:)``. The
-/// Mac asks its owner to pair with that device. Its owner enters the PIN
-/// and chooses Pair & Allow or Pair Only, or chooses Decline. Both ends
-/// then prove they used the same PIN, and this device pins the Mac's
+/// `DeviceIdentity/nameOnMac`, then calls ``pair(with:host:port:pin:)``.
+/// The Mac asks its owner to pair with that device. Its owner enters the
+/// PIN and chooses Pair & Allow or Pair Only, or chooses Decline. Both
+/// ends then prove they used the same PIN, and this device pins the Mac's
 /// certificate over the Mac's TLS listener. Over that pinned connection it
 /// reads the Mac's ID and name.
+///
+/// It pairs only with the Mac the app names by its host ID, the ID the Mac
+/// gives in `/serverinfo`, as the person chose it. If another host answers
+/// at the address, pairing stops before that host asks its owner for the
+/// PIN, and over the pinned connection the Mac must give the same ID again.
 ///
 /// After the first reply every request goes to the IPv4 address that sent
 /// it. IPv4 is the only family a host listens on, so a first reply from any
@@ -54,22 +59,23 @@ public struct PairingClient: Sendable {
         self.accepts = accepts
     }
 
-    /// Pairs with a host that Bonjour found, while this device shows `pin`.
-    /// See ``pair(host:port:pin:)``.
-    public func pair(with host: DiscoveredHost, pin: PairingPIN) async throws(PairingError) -> PairedHost {
-        try await pair(host: host.host, port: host.port, pin: pin)
+    /// Pairs with the Mac whose host ID is `id`, where Bonjour found it,
+    /// while this device shows `pin`. See ``pair(with:host:port:pin:)``.
+    public func pair(with id: UUID, at host: DiscoveredHost, pin: PairingPIN) async throws(PairingError) -> PairedHost {
+        try await pair(with: id, host: host.host, port: host.port, pin: pin)
     }
 
-    /// Pairs with the host at `host`, a host name or IPv4 address, while
-    /// this device shows `pin`. Returns once the Mac has saved the pairing
-    /// and, over the pinned connection, has said that it trusts this
-    /// device, given the same ID and TLS port as at first, said that it
-    /// serves on the IPv4 address that answered, and named the host version
-    /// this kit speaks.
+    /// Pairs with the Mac whose host ID is `id`, at `host`, a host name or
+    /// IPv4 address, while this device shows `pin`. Returns once the Mac has
+    /// saved the pairing and, over the pinned connection, has said that it
+    /// trusts this device, given the same ID and TLS port as at first, said
+    /// that it serves on the IPv4 address that answered, and named the host
+    /// version this kit speaks.
     ///
     /// Fails with ``PairingError/noHost``, before the Mac asks its owner
     /// for the PIN, unless the address leads straight to the Mac, as
-    /// ``PairingClient`` describes.
+    /// ``PairingClient`` describes, and the host that answers there gives
+    /// `id`.
     ///
     /// If the exchange fails after the request reached the Mac, the client
     /// withdraws it with `/unpair` before throwing, so the Mac's owner is
@@ -82,7 +88,8 @@ public struct PairingClient: Sendable {
     /// ``PairingError/unverified``, the Mac keeps the pairing, because
     /// withdrawing only cancels a pending request, while this device
     /// stores nothing.
-    public func pair(host: String, port: UInt16 = Self.port, pin: PairingPIN) async throws(PairingError) -> PairedHost {
+    public func pair(with id: UUID, host: String, port: UInt16 = Self.port,
+                     pin: PairingPIN) async throws(PairingError) -> PairedHost {
         guard !host.isEmpty, let target = NWEndpoint.Port(rawValue: port), port != 0 else { throw .noHost }
         let own: PairingCertificate
         do throws(PairingError) { own = try PairingCertificate(der: identity.certificate) } catch { throw .failed }
@@ -99,11 +106,12 @@ public struct PairingClient: Sendable {
             throw error.beforeHost
         }
 
-        // Stop before the Mac asks its owner for the PIN unless the address
-        // leads straight to the Mac, so nobody types a PIN for an address
-        // that can never pair. This reply is not authenticated: the Mac's
-        // answer over TLS, in the last step, is the one that counts.
-        guard let address = AnsweringHost(given: host, remote: first.remote), accepts(address),
+        // Stop before the Mac asks its owner for the PIN unless it's the Mac
+        // named and the address leads straight to it, so nobody is asked
+        // for a PIN on another host or types one for an address that can
+        // never pair. This reply is not authenticated: the Mac's answer over
+        // TLS, in the last step, is the one that counts.
+        guard info.id == id, let address = AnsweringHost(given: host, remote: first.remote), accepts(address),
               info.localAddress == address.ipv4 else { throw .noHost }
         let run = Run(address: address, port: port, id: Hex.encode(try PairingCrypto.random(8)),
                       requestTimeout: requestTimeout)

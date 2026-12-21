@@ -49,7 +49,7 @@ struct PairedHostCheckTests {
         defer { host.stop() }
         let identity = try DeviceIdentity.generate()
         let client = PairingClient(identity: identity, approvalWindow: .seconds(30), requestTimeout: .seconds(10))
-        let pairing = Task { try await client.pair(host: "127.0.0.1", port: host.httpPort, pin: PairingPIN("1234")!) }
+        let pairing = Task { try await client.pair(with: host.hostID, host: "127.0.0.1", port: host.httpPort, pin: PairingPIN("1234")!) }
         await host.wait(for: .held)
         host.decide(pin: "1234")
         #expect(try await pairing.value.certificate == mac.certificate)

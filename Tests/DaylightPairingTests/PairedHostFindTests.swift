@@ -120,7 +120,7 @@ struct PairedHostFindTests {
         // any name.
         let client = PairingClient(identity: identity, approvalWindow: .seconds(30), requestTimeout: .seconds(10),
                                    accepting: AnsweringHost.anyName)
-        let pairing = Task { try await client.pair(host: "localhost", port: host.httpPort, pin: PairingPIN("1234")!) }
+        let pairing = Task { try await client.pair(with: host.hostID, host: "localhost", port: host.httpPort, pin: PairingPIN("1234")!) }
         await host.wait(for: .held)
         host.decide(pin: "1234")
         let paired = try await pairing.value

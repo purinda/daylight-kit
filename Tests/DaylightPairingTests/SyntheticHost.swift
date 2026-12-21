@@ -82,6 +82,8 @@ final class SyntheticHost: @unchecked Sendable {
     let certificate: Data
     /// The host's ID, which `/serverinfo` gives.
     let id: String
+    /// The host's ID, as pairing names the Mac to pair with.
+    var hostID: UUID { UUID(uuidString: id)! }
     private(set) var httpPort: UInt16 = 0
     private(set) var httpsPort: UInt16 = 0
     private let queue = DispatchQueue(label: "SyntheticHost")
