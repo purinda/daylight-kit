@@ -21,7 +21,9 @@ public enum IdentityError: Error, Equatable, Sendable {
 /// wake requests and rendezvous claims.
 ///
 /// Creating one touches no Keychain. Storing it is the app's job, in a
-/// non-synchronising item readable only after first unlock.
+/// non-synchronising item readable only after first unlock: the app makes
+/// the key, has ``issue(for:commonName:now:)`` issue its certificate, keeps
+/// both, and restores the identity with ``init(privateKey:certificate:)``.
 public struct DeviceIdentity: Sendable {
     // A SecKey is immutable once created. The wrapper keeps it in this module.
     struct PrivateKey: @unchecked Sendable {
@@ -35,6 +37,9 @@ public struct DeviceIdentity: Sendable {
     /// Makes a new key and a certificate valid for twenty years from `now`.
     /// The common name is informational: the Mac identifies a device by its
     /// whole certificate, and shows it as ``nameOnMac``.
+    ///
+    /// The key never leaves the identity, so an identity this device keeps
+    /// across runs is made with ``issue(for:commonName:now:)`` instead.
     public static func generate(commonName: String = "Daylight Client", now: Date = Date()) throws(IdentityError) -> Self {
         let attributes: [CFString: Any] = [
             kSecAttrKeyType: kSecAttrKeyTypeRSA,
@@ -43,6 +48,19 @@ public struct DeviceIdentity: Sendable {
         ]
         guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, nil) else { throw .key }
         return try Self(privateKey: key, commonName: commonName, now: now)
+    }
+
+    /// Issues a certificate valid for twenty years from `now` for
+    /// `privateKey`, an RSA-2048 key this device keeps itself, such as one
+    /// whose bytes the app stores in the Keychain. See ``generate(commonName:now:)``
+    /// for the common name.
+    ///
+    /// Issue one only when this device first needs an identity. A Mac knows
+    /// a device by its whole certificate, so a new certificate, even for the
+    /// same key, is a new device that no Mac has paired with.
+    public static func issue(for privateKey: SecKey, commonName: String = "Daylight Client",
+                             now: Date = Date()) throws(IdentityError) -> Self {
+        try Self(privateKey: privateKey, commonName: commonName, now: now)
     }
 
     /// Restores an identity from a stored key and its certificate, checking
@@ -55,7 +73,7 @@ public struct DeviceIdentity: Sendable {
         self.privateKey = PrivateKey(value: privateKey)
     }
 
-    /// Issues a certificate for an existing key. Internal: a device has one key.
+    /// Issues a certificate for an existing key. See ``issue(for:commonName:now:)``.
     init(privateKey key: SecKey, commonName: String, now: Date) throws(IdentityError) {
         let publicKey = try Self.publicKeyBytes(of: key)
         var serial = Data(count: 16)

@@ -51,6 +51,60 @@ struct DeviceIdentityTests {
                 != DeviceIdentity.publicKeyBytes(certificate: second.certificate))
     }
 
+    @Test func issuesACertificateForAKeyTheAppKeeps() throws {
+        let key = try #require(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeRSA,
+                                                      kSecAttrKeySizeInBits: 2048] as CFDictionary, nil))
+        let identity = try DeviceIdentity.issue(for: key, commonName: "Daylight Client", now: Self.now)
+        #expect(try DeviceIdentity.publicKeyBytes(certificate: identity.certificate)
+                == DeviceIdentity.publicKeyBytes(of: key))
+        let certificate = try #require(SecCertificateCreateWithData(nil, identity.certificate as CFData))
+        #expect(SecCertificateCopySubjectSummary(certificate) as String? == "Daylight Client")
+        for (date, valid) in [(Self.now.addingTimeInterval(-23 * 3600), true),
+                              (Self.now.addingTimeInterval(-25 * 3600), false)] {
+            var trust: SecTrust?
+            _ = SecTrustCreateWithCertificates(certificate, SecPolicyCreateBasicX509(), &trust)
+            let evaluation = try #require(trust)
+            _ = SecTrustSetAnchorCertificates(evaluation, [certificate] as CFArray)
+            _ = SecTrustSetVerifyDate(evaluation, date as CFDate)
+            #expect(SecTrustEvaluateWithError(evaluation, nil) == valid, "at \(date)")
+        }
+
+        // As the app restores it: from the key's stored bytes and the
+        // certificate. It signs as the identity it was issued as.
+        let bytes = try #require(SecKeyCopyExternalRepresentation(key, nil) as Data?)
+        let stored = try #require(SecKeyCreateWithData(bytes as CFData, [
+            kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+        ] as CFDictionary, nil))
+        let restored = try DeviceIdentity(privateKey: stored, certificate: identity.certificate)
+        #expect(restored.nameOnMac == identity.nameOnMac)
+        let secret = Data(repeating: 7, count: 16)
+        #expect(SecKeyVerifySignature(try DeviceIdentity.publicKey(certificate: identity.certificate),
+                                      .rsaSignatureMessagePKCS1v15SHA256, secret as CFData,
+                                      try restored.pairingSignature(secret: secret) as CFData, nil))
+    }
+
+    @Test func issuesADifferentCertificateEachTimeForTheSameKey() throws {
+        let key = try #require(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeRSA,
+                                                      kSecAttrKeySizeInBits: 2048] as CFDictionary, nil))
+        let first = try DeviceIdentity.issue(for: key, now: Self.now)
+        let second = try DeviceIdentity.issue(for: key, now: Self.now)
+        // A Mac would take the second for another device.
+        #expect(first.certificate != second.certificate)
+    }
+
+    @Test func refusesToIssueACertificateForAKeyOfAnotherKind() throws {
+        let p256 = try #require(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+                                                       kSecAttrKeySizeInBits: 256] as CFDictionary, nil))
+        let rsa1024 = try #require(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeRSA,
+                                                          kSecAttrKeySizeInBits: 1024] as CFDictionary, nil))
+        let rsa2048 = try #require(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeRSA,
+                                                          kSecAttrKeySizeInBits: 2048] as CFDictionary, nil))
+        let publicKey = try #require(SecKeyCopyPublicKey(rsa2048))
+        for key in [p256, rsa1024, publicKey] {
+            #expect(throws: IdentityError.key) { try DeviceIdentity.issue(for: key, now: Self.now) }
+        }
+    }
+
     @Test func restoresOnlyAKeyWithItsOwnCertificate() throws {
         let first = try DeviceIdentity.generate()
         let second = try DeviceIdentity.generate()
