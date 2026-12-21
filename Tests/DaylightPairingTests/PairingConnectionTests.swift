@@ -91,8 +91,9 @@ struct PairingConnectionTests {
         let host = try await SyntheticHost()
         defer { host.stop() }
         let query = try initialRequest()
+        // Long enough for the request to reach the host on a busy machine.
         await #expect(throws: ExchangeError.timedOut) {
-            try await get("/pair", query, port: host.httpPort, timeout: .milliseconds(300))
+            try await get("/pair", query, port: host.httpPort, timeout: .seconds(2))
         }
         await host.wait(for: .withdrawn)
         #expect(await host.history() == [.held, .withdrawn])

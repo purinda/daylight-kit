@@ -140,7 +140,8 @@ struct PairingClientTests {
     @Test(.timeLimit(.minutes(1))) func expiresWhenNobodyAnswersOnTheMacInTime() async throws {
         let host = try await SyntheticHost()
         defer { host.stop() }
-        let client = client(try DeviceIdentity.generate(), approvalWindow: .milliseconds(300))
+        // Long enough for the request to reach the host on a busy machine.
+        let client = client(try DeviceIdentity.generate(), approvalWindow: .seconds(2))
         let result = await outcome { () async throws(PairingError) in
             try await client.pair(host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
         }

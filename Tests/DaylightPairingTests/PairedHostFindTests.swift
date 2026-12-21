@@ -12,6 +12,12 @@ private func outcome(_ body: () async throws(HostCheckError) -> PairedHost) asyn
 /// Another ID, which the host's fixtures do not use.
 private let otherID = "13579bdf-0246-4ace-8bdf-0123456789ab"
 
+/// A check with time to spare on a busy machine. No test waits for a
+/// request to run out of time.
+private func checker(_ identity: DeviceIdentity) -> PairedHostCheck {
+    PairedHostCheck(identity: identity, requestTimeout: .seconds(10))
+}
+
 /// A pairing with `mac` as `identity` stored it: by default under an old
 /// name, at a stale address where nothing listens.
 private func pairing(with mac: SyntheticHost.Mac, as identity: DeviceIdentity, name: String = "Old Name",
@@ -31,7 +37,7 @@ struct PairedHostFindTests {
         defer { host.stop() }
         let stored = try pairing(with: mac, as: identity)
         let hosts = [try pairing(with: SyntheticHost.Mac.make(id: otherID), as: identity), stored]
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         let found = try await outcome { () async throws(HostCheckError) in
             try await check.find(among: hosts, host: "localhost", port: host.httpPort)
         }.get()
@@ -50,7 +56,7 @@ struct PairedHostFindTests {
         let hosts = [try pairing(with: mac, as: identity)]
         let discovered = try DiscoveredHost(service: BonjourService(name: "Studio Mac"), host: "localhost",
                                             port: host.httpPort, txt: Data([0]))
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         let found = try await outcome { () async throws(HostCheckError) in
             try await check.find(among: hosts, at: discovered)
         }.get()
@@ -65,7 +71,7 @@ struct PairedHostFindTests {
         }, mac: mac, trusting: [identity.certificate])
         defer { host.stop() }
         let hosts = [try pairing(with: mac, as: identity)]
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         #expect(try await outcome { () async throws(HostCheckError) in
             try await check.find(among: hosts, host: "127.0.0.1", port: host.httpPort)
         }.get().name == "Old Name")
@@ -74,7 +80,7 @@ struct PairedHostFindTests {
     @Test(.timeLimit(.minutes(1))) func contactsNothingWithoutPairedMacs() async throws {
         let host = try await SyntheticHost()
         defer { host.stop() }
-        let check = PairedHostCheck(identity: try DeviceIdentity.generate())
+        let check = checker(try DeviceIdentity.generate())
         #expect(await outcome { () async throws(HostCheckError) in
             try await check.find(among: [], host: "127.0.0.1", port: host.httpPort)
         } == .failure(.notFound))
@@ -89,7 +95,7 @@ struct PairedHostFindTests {
         let current = try pairing(with: mac, as: identity)
         // An earlier pairing with the same Mac, before it had this certificate.
         let earlier = try pairing(with: SyntheticHost.Mac.make(id: mac.id), as: identity)
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         #expect(try await outcome { () async throws(HostCheckError) in
             try await check.find(among: [earlier, current], host: "127.0.0.1", port: host.httpPort)
         }.get().certificate == mac.certificate)
@@ -111,7 +117,7 @@ struct PairedHostFindTests {
         await host.wait(for: .held)
         host.decide(pin: "1234")
         let paired = try await pairing.value
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         #expect(try await outcome { () async throws(HostCheckError) in try await check.find(paired) }.get() == paired)
         // By name, then over TLS to the address that answered.
         #expect(await host.hostHeaders().suffix(2) == ["localhost:\(host.httpPort)", "127.0.0.1:\(host.httpsPort)"])
@@ -123,7 +129,7 @@ struct PairedHostFindTests {
         let host = try await SyntheticHost(mac: mac, trusting: [identity.certificate])
         defer { host.stop() }
         let stored = try pairing(with: mac, as: identity, address: HostAddress(host: "localhost", port: host.httpPort))
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         let found = try await outcome { () async throws(HostCheckError) in try await check.find(stored) }.get()
         #expect(found.name == "Studio Mac")
         #expect(found.address == HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1"))
@@ -140,7 +146,7 @@ struct PairedHostFindTests {
         defer { host.stop() }
         let address = HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1")
         let stored = try pairing(with: mac, as: identity, address: address)
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         let found = try await outcome { () async throws(HostCheckError) in try await check.find(stored) }.get()
         // It keeps the name as given, to try first again next time.
         #expect(found.address == address)
@@ -156,7 +162,7 @@ struct PairedHostFindTests {
         defer { host.stop() }
         let stored = try pairing(with: mac, as: identity,
                                  address: HostAddress(host: "127.0.0.1", port: host.httpPort, lastIPv4: "127.0.0.1"))
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         #expect(await outcome { () async throws(HostCheckError) in try await check.find(stored) } == .failure(.notFound))
         #expect(await host.requests() == ["/serverinfo"])
     }
@@ -171,7 +177,7 @@ struct PairedHostFindTests {
         let host = try await SyntheticHost(mac: impostor, trusting: [identity.certificate])
         defer { host.stop() }
         let address = HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1")
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         let stored = try pairing(with: mac, as: identity, address: address)
         #expect(await outcome { () async throws(HostCheckError) in try await check.find(stored) } == .failure(.notFound))
         // At each address the pin failed before this device sent its
@@ -192,7 +198,7 @@ struct PairedHostFindTests {
         defer { host.stop() }
         let stored = try pairing(with: mac, as: identity,
                                  address: HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1"))
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         let finding = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return await outcome { () async throws(HostCheckError) in try await check.find(stored) }

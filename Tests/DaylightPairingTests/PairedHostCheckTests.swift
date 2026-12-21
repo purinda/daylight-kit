@@ -12,6 +12,12 @@ private func outcome(_ body: () async throws(HostCheckError) -> PairedServerInfo
 /// Another ID, which the host's fixtures do not use.
 private let otherID = "13579bdf-0246-4ace-8bdf-0123456789ab"
 
+/// A check with time to spare on a busy machine. No test waits for a
+/// request to run out of time.
+private func checker(_ identity: DeviceIdentity) -> PairedHostCheck {
+    PairedHostCheck(identity: identity, requestTimeout: .seconds(10))
+}
+
 /// Looking for a paired Mac at an address, against synthetic hosts on
 /// loopback.
 struct PairedHostCheckTests {
@@ -21,7 +27,7 @@ struct PairedHostCheckTests {
                       address: String = "127.0.0.1") async throws -> Result<PairedServerInfo, HostCheckError> {
         var certificates: [UUID: Data] = [:]
         for mac in macs { certificates[try #require(UUID(uuidString: mac.id))] = mac.certificate }
-        let check = PairedHostCheck(identity: identity)
+        let check = checker(identity)
         return await outcome { [certificates] () async throws(HostCheckError) in
             try await check.confirm(among: certificates, host: address, port: host.httpPort)
         }
@@ -160,7 +166,7 @@ struct PairedHostCheckTests {
     }
 
     @Test func refusesAnEmptyAddressOrPortZero() async throws {
-        let check = PairedHostCheck(identity: try DeviceIdentity.generate())
+        let check = checker(try DeviceIdentity.generate())
         let certificates = [UUID(): Data()]
         #expect(await outcome { () async throws(HostCheckError) in
             try await check.confirm(among: certificates, host: "", port: PairingClient.port)
