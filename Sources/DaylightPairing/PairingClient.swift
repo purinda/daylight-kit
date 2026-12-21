@@ -17,6 +17,14 @@ import Security
 /// After the first reply every request goes to the IPv4 address that sent
 /// it. IPv4 is the only family a host listens on, so a first reply from any
 /// other address fails with ``PairingError/noHost``.
+///
+/// As the Mac app does, pairing goes on only where the address leads
+/// straight to the Mac. The address as given must be the IPv4 address that
+/// answered, or a `.local` name that an address other than loopback
+/// answered. The Mac must also say that it serves on the IPv4 address that
+/// answered: in its anonymous reply, before its owner is asked for the PIN,
+/// and again over the pinned connection. So a DNS name, or an address that
+/// reaches the Mac through a router, never pairs.
 public struct PairingClient: Sendable {
     /// The port a Daylight host takes pairing requests on.
     public static let port: UInt16 = 47989
@@ -28,16 +36,22 @@ public struct PairingClient: Sendable {
     private let identity: DeviceIdentity
     private let approvalWindow: Duration
     private let requestTimeout: Duration
+    /// Which addresses as given pairing goes on from. Only tests choose a
+    /// rule other than ``AnsweringHost/isLocal``, which no name passes on
+    /// loopback.
+    private let accepts: @Sendable (AnsweringHost) -> Bool
 
     /// A client that pairs as `identity`, the identity this device keeps.
     public init(identity: DeviceIdentity) {
         self.init(identity: identity, approvalWindow: Self.approvalWindow, requestTimeout: .seconds(10))
     }
 
-    init(identity: DeviceIdentity, approvalWindow: Duration, requestTimeout: Duration) {
+    init(identity: DeviceIdentity, approvalWindow: Duration, requestTimeout: Duration,
+         accepting accepts: @escaping @Sendable (AnsweringHost) -> Bool = { $0.isLocal }) {
         self.identity = identity
         self.approvalWindow = approvalWindow
         self.requestTimeout = requestTimeout
+        self.accepts = accepts
     }
 
     /// Pairs with a host that Bonjour found, while this device shows `pin`.
@@ -49,8 +63,13 @@ public struct PairingClient: Sendable {
     /// Pairs with the host at `host`, a host name or IPv4 address, while
     /// this device shows `pin`. Returns once the Mac has saved the pairing
     /// and, over the pinned connection, has said that it trusts this
-    /// device, given the same ID as at first, and named the host version
+    /// device, given the same ID and TLS port as at first, said that it
+    /// serves on the IPv4 address that answered, and named the host version
     /// this kit speaks.
+    ///
+    /// Fails with ``PairingError/noHost``, before the Mac asks its owner
+    /// for the PIN, unless the address leads straight to the Mac, as
+    /// ``PairingClient`` describes.
     ///
     /// If the exchange fails after the request reached the Mac, the client
     /// withdraws it with `/unpair` before throwing, so the Mac's owner is
@@ -80,7 +99,12 @@ public struct PairingClient: Sendable {
             throw error.beforeHost
         }
 
-        guard let address = AnsweringHost(given: host, remote: first.remote) else { throw .noHost }
+        // Stop before the Mac asks its owner for the PIN unless the address
+        // leads straight to the Mac, so nobody types a PIN for an address
+        // that can never pair. This reply is not authenticated: the Mac's
+        // answer over TLS, in the last step, is the one that counts.
+        guard let address = AnsweringHost(given: host, remote: first.remote), accepts(address),
+              info.localAddress == address.ipv4 else { throw .noHost }
         let run = Run(address: address, port: port, id: Hex.encode(try PairingCrypto.random(8)),
                       requestTimeout: requestTimeout)
         do throws(PairingError) {
@@ -188,7 +212,10 @@ private struct Run: Sendable {
 
         // 6. Over TLS pinned the same way, read what the Mac tells a device
         // it trusts. The anonymous `/serverinfo` is not authenticated, so
-        // the Mac's ID and name come from here.
+        // the Mac's ID and name come from here, and here the Mac must give
+        // the same ID and TLS port and serve on the address that answered.
+        // The address as given passed its check before the PIN, and every
+        // step since has gone to the same IPv4 address.
         let confirmed: PairedServerInfo
         do throws(ExchangeError) {
             confirmed = try await PairedServerInfo.read(at: address, port: info.httpsPort, tls: pinned,
@@ -196,7 +223,8 @@ private struct Run: Sendable {
         } catch {
             throw error.duringExchange(timedOut: .unreachable)
         }
-        guard confirmed.id == info.id else { throw .unverified }
+        guard confirmed.id == info.id, confirmed.httpsPort == info.httpsPort,
+              confirmed.localAddress == address.ipv4 else { throw .unverified }
         return (host.der, confirmed)
     }
 

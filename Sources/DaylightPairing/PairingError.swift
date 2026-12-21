@@ -6,7 +6,11 @@
 public enum PairingError: Error, Equatable, Sendable {
     /// Nothing that speaks Daylight's pairing protocol answered at the
     /// address: nothing accepted the connection, nothing replied in time,
-    /// or the reply was not a Daylight host's.
+    /// or the reply was not a Daylight host's. Also when the address does
+    /// not lead straight to the Mac: it is a name other than a `.local`
+    /// name, or the Mac serves on an address other than the one that
+    /// answered, as behind a router that forwards to it. Either way the
+    /// Mac's owner was not asked for the PIN.
     case noHost
     /// The Mac answered at first, then stopped answering, or the connection
     /// failed before pairing finished.
@@ -31,7 +35,8 @@ public enum PairingError: Error, Equatable, Sendable {
     /// secret it signed does not verify with that certificate, its TLS
     /// listener presented another certificate, a reply broke the protocol,
     /// or, once paired, it did not confirm over TLS that it trusts this
-    /// device, with the same ID and the host version this kit speaks.
+    /// device, with the same ID and TLS port, the address that answered,
+    /// and the host version this kit speaks.
     case unverified
     /// Local Network access is off for this app.
     case localNetworkDenied

@@ -112,7 +112,10 @@ struct PairedHostFindTests {
         let host = try await SyntheticHost()
         defer { host.stop() }
         let identity = try DeviceIdentity.generate()
-        let client = PairingClient(identity: identity, approvalWindow: .seconds(30), requestTimeout: .seconds(10))
+        // On loopback no name passes the address rule, so this test takes
+        // any name.
+        let client = PairingClient(identity: identity, approvalWindow: .seconds(30), requestTimeout: .seconds(10),
+                                   accepting: AnsweringHost.anyName)
         let pairing = Task { try await client.pair(host: "localhost", port: host.httpPort, pin: PairingPIN("1234")!) }
         await host.wait(for: .held)
         host.decide(pin: "1234")

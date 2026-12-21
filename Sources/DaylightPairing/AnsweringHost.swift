@@ -30,4 +30,15 @@ struct AnsweringHost: Equatable, Sendable {
     func endpoint(_ port: UInt16) -> NWEndpoint {
         .hostPort(host: .ipv4(address), port: NWEndpoint.Port(rawValue: port) ?? .any)
     }
+
+    /// Whether the address as given can lead only to a host on this
+    /// network, as the Mac app requires: it is the IPv4 address that
+    /// answered, or a `.local` name, with or without the dot Bonjour ends
+    /// one with, that an address other than loopback answered. A DNS name
+    /// fails, even one that leads to a Mac on this network.
+    var isLocal: Bool {
+        if let literal = HostAddress.ipv4(given) { return literal == ipv4 }
+        let name = given.hasSuffix(".") ? given.dropLast() : Substring(given)
+        return name.count > ".local".count && name.lowercased().hasSuffix(".local") && ipv4.first != 127
+    }
 }

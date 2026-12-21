@@ -28,15 +28,23 @@ private let otherID = "13579bdf-0246-4ace-8bdf-0123456789ab"
 struct PairingClientTests {
     private static let pin = PairingPIN("1234")!
 
-    private func client(_ identity: DeviceIdentity, approvalWindow: Duration = .seconds(30)) -> PairingClient {
-        PairingClient(identity: identity, approvalWindow: approvalWindow, requestTimeout: .seconds(10))
+    /// A client with the address rule the app gets, unless a test takes
+    /// another.
+    private func client(_ identity: DeviceIdentity, approvalWindow: Duration = .seconds(30),
+                        accepting: (@Sendable (AnsweringHost) -> Bool)? = nil) -> PairingClient {
+        guard let accepting else {
+            return PairingClient(identity: identity, approvalWindow: approvalWindow, requestTimeout: .seconds(10))
+        }
+        return PairingClient(identity: identity, approvalWindow: approvalWindow, requestTimeout: .seconds(10),
+                             accepting: accepting)
     }
 
     /// Pairs with `host`, and answers on the Mac with `pin`, or Decline
     /// for nil, once the request waits there.
     private func run(_ host: SyntheticHost, as identity: DeviceIdentity, answer pin: String?,
-                     address: String = "127.0.0.1") async -> Result<PairedHost, PairingError> {
-        let client = client(identity)
+                     address: String = "127.0.0.1",
+                     accepting: (@Sendable (AnsweringHost) -> Bool)? = nil) async -> Result<PairedHost, PairingError> {
+        let client = client(identity, accepting: accepting)
         let pairing = Task {
             await outcome { () async throws(PairingError) in
                 try await client.pair(host: address, port: host.httpPort, pin: Self.pin)
@@ -92,11 +100,17 @@ struct PairingClientTests {
         .rewrite(.pairedServerInfo) { $0.replacingOccurrences(of: "<PairStatus>1", with: "<PairStatus>0") },
         .rewrite(.pairedServerInfo) { $0.replacingOccurrences(of: "<DaylightHostVersion>1</DaylightHostVersion>", with: "") },
         .rewrite(.pairedServerInfo) { $0.replacingOccurrences(of: "<DaylightHostVersion>1", with: "<DaylightHostVersion>2") },
+        // Another TLS port, or another address than the one that answered.
+        .rewrite(.pairedServerInfo) { body in
+            body.replacing(/<HttpsPort>(\d+)</) { port in "<HttpsPort>\(Int(port.1)! - 1)<" }
+        },
+        .rewrite(.pairedServerInfo) { $0.replacingOccurrences(of: "<LocalIP>127.0.0.1<", with: "<LocalIP>192.168.1.20<") },
     ])
     func refusesAMacThatDoesNotConfirmThePairing(_ fault: SyntheticHost.Fault) async throws {
         let host = try await SyntheticHost(fault: fault)
         defer { host.stop() }
         let identity = try DeviceIdentity.generate()
+        // No pairing comes back, so this device has nothing to save.
         #expect(await run(host, as: identity, answer: "1234") == .failure(.unverified))
         // The Mac keeps the pairing: withdrawing only cancels a waiting
         // request.
@@ -117,11 +131,43 @@ struct PairingClientTests {
     @Test(.timeLimit(.minutes(1))) func sendsEveryStepToTheAddressThatFirstAnswered() async throws {
         let host = try await SyntheticHost()
         defer { host.stop() }
-        let paired = try await run(host, as: try DeviceIdentity.generate(), answer: "1234", address: "localhost").get()
+        // Only a .local name that another machine answers passes the
+        // address rule, so this test takes any name.
+        let paired = try await run(host, as: try DeviceIdentity.generate(), answer: "1234", address: "localhost",
+                                   accepting: AnsweringHost.anyName).get()
         // It keeps the name as given, and the address that answered.
         #expect(paired.address == HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1"))
         let http = "127.0.0.1:\(host.httpPort)", https = "127.0.0.1:\(host.httpsPort)"
         #expect(await host.hostHeaders() == ["localhost:\(host.httpPort)", http, http, http, http, https, https])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func refusesANameOtherThanALocalNameBeforeThePIN() async throws {
+        let host = try await SyntheticHost()
+        defer { host.stop() }
+        let client = client(try DeviceIdentity.generate())
+        let result = await outcome { () async throws(PairingError) in
+            try await client.pair(host: "localhost", port: host.httpPort, pin: Self.pin)
+        }
+        #expect(result == .failure(.noHost))
+        // The Mac never held a request, so nobody was asked for the PIN.
+        #expect(await host.requests() == ["/serverinfo"])
+        #expect(await host.history().isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func refusesAMacThatServesOnAnotherAddressBeforeThePIN() async throws {
+        // As behind a router that forwards to it, the Mac serves on an
+        // address other than the one that answered.
+        let host = try await SyntheticHost(fault: .rewrite(.serverInfo) {
+            $0.replacingOccurrences(of: "<LocalIP>127.0.0.1<", with: "<LocalIP>192.168.1.20<")
+        })
+        defer { host.stop() }
+        let client = client(try DeviceIdentity.generate())
+        let result = await outcome { () async throws(PairingError) in
+            try await client.pair(host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
+        }
+        #expect(result == .failure(.noHost))
+        #expect(await host.requests() == ["/serverinfo"])
+        #expect(await host.history().isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func reportsADeclineOnTheMac() async throws {
