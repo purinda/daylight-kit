@@ -4,11 +4,6 @@ import Testing
 
 /// Messages that move the Mac's pointer.
 struct PointerTests {
-    /// Runs `body`, keeping its typed error.
-    private func outcome(_ body: () throws(InputMessageError) -> InputMessage) -> Result<Data, InputMessageError> {
-        do throws(InputMessageError) { return .success(try body().bytes) } catch { return .failure(error) }
-    }
-
     @Test func matchesTheHostsOwnPositions() throws {
         #expect(try InputMessage.pointerPosition(x: 3839, y: 2159, width: 3840, height: 2160).bytes
                 == Data(HostVectors.position))

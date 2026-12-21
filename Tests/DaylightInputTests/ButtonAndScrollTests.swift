@@ -4,11 +4,6 @@ import Testing
 
 /// Messages that press the Mac's mouse buttons and scroll.
 struct ButtonAndScrollTests {
-    /// Runs `body`, keeping its typed error.
-    private func outcome(_ body: () throws(InputMessageError) -> InputMessage) -> Result<Data, InputMessageError> {
-        do throws(InputMessageError) { return .success(try body().bytes) } catch { return .failure(error) }
-    }
-
     @Test func matchesTheHostsOwnButton() {
         #expect(InputMessage.button(.left, pressed: true).bytes == Data(HostVectors.button))
     }

@@ -4,11 +4,6 @@ import Testing
 
 /// Messages that press keys on the Mac.
 struct KeyTests {
-    /// Runs `body`, keeping its typed error.
-    private func outcome(_ body: () throws(InputMessageError) -> InputMessage) -> Result<Data, InputMessageError> {
-        do throws(InputMessageError) { return .success(try body().bytes) } catch { return .failure(error) }
-    }
-
     /// The message for a key with `code`, pressed, and `modifiers` as sent.
     private func pressed(_ code: UInt8, _ modifiers: UInt8 = 0) -> Data {
         Data([0, 0, 0, 10, 3, 0, 0, 0, 0, code, 0x80, modifiers, 0, 0])
