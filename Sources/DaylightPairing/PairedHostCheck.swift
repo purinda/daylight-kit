@@ -10,7 +10,9 @@ import Security
 public enum HostCheckError: Error, Equatable, Sendable {
     /// Nothing at the address proved that it is a paired Mac. Nothing may
     /// answer there, another device may, or the Mac may no longer trust
-    /// this device.
+    /// this device. A Mac is also not found at an address that does not
+    /// lead straight to it: a name other than a `.local` name, or an
+    /// address a router forwards to it.
     case notFound
     /// Local Network access is off for this app.
     case localNetworkDenied
@@ -25,8 +27,13 @@ public enum HostCheckError: Error, Equatable, Sendable {
 /// accepted on an address alone.
 ///
 /// At an address it reads the anonymous `/serverinfo` once, for the host's
-/// ID and TLS port, and goes on only if the ID is a paired Mac's. Nothing
-/// authenticates that ID, so it only chooses which certificate to expect.
+/// ID, TLS port and address. It goes on only if the ID is a paired Mac's
+/// and the address leads straight to the Mac, as pairing requires: the
+/// address as given must be the IPv4 address that answered, or a `.local`
+/// name that an address other than loopback answered, and the host must
+/// say that it serves on the IPv4 address that answered. Nothing
+/// authenticates that reply, so it only chooses which certificate to
+/// expect, and stops early where no Mac could pass.
 /// Then, over TLS to the IPv4 address that answered, it presents this
 /// device's identity and accepts only that Mac's certificate. A host with
 /// another certificate never receives this device's. Over that connection
@@ -42,12 +49,22 @@ public struct PairedHostCheck: Sendable {
 
     private let identity: DeviceIdentity
     private let requestTimeout: Duration
+    /// Which addresses as given the check goes on from. Only tests choose a
+    /// rule other than ``AnsweringHost/isLocal``, which no name passes on
+    /// loopback.
+    private let accepts: @Sendable (AnsweringHost) -> Bool
 
     /// A check that presents `identity`, the identity this device pairs
     /// with. Each request fails once `requestTimeout` has passed.
     public init(identity: DeviceIdentity, requestTimeout: Duration = Self.requestTimeout) {
+        self.init(identity: identity, requestTimeout: requestTimeout, accepting: { $0.isLocal })
+    }
+
+    init(identity: DeviceIdentity, requestTimeout: Duration,
+         accepting accepts: @escaping @Sendable (AnsweringHost) -> Bool) {
         self.identity = identity
         self.requestTimeout = requestTimeout
+        self.accepts = accepts
     }
 
     /// Looks for the Mac of `host` where this device last reached it: at
@@ -109,7 +126,8 @@ public struct PairedHostCheck: Sendable {
             throw error.whileFinding
         }
         guard first.response.status == 200, let info = try? ServerInfo(HostReply(first.response.body)),
-              let certificate = certificates[info.id], let address = AnsweringHost(given: host, remote: first.remote)
+              let certificate = certificates[info.id], let address = AnsweringHost(given: host, remote: first.remote),
+              accepts(address), info.localAddress == address.ipv4
         else { throw .notFound }
 
         let paired: PairedServerInfo

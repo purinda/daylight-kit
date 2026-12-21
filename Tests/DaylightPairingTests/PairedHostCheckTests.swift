@@ -13,9 +13,12 @@ private func outcome(_ body: () async throws(HostCheckError) -> PairedServerInfo
 private let otherID = "13579bdf-0246-4ace-8bdf-0123456789ab"
 
 /// A check with time to spare on a busy machine. No test waits for a
-/// request to run out of time.
-private func checker(_ identity: DeviceIdentity) -> PairedHostCheck {
-    PairedHostCheck(identity: identity, requestTimeout: .seconds(10))
+/// request to run out of time. It has the address rule the app gets,
+/// unless a test takes another.
+private func checker(_ identity: DeviceIdentity,
+                     accepting: (@Sendable (AnsweringHost) -> Bool)? = nil) -> PairedHostCheck {
+    guard let accepting else { return PairedHostCheck(identity: identity, requestTimeout: .seconds(10)) }
+    return PairedHostCheck(identity: identity, requestTimeout: .seconds(10), accepting: accepting)
 }
 
 /// Looking for a paired Mac at an address, against synthetic hosts on
@@ -24,18 +27,20 @@ struct PairedHostCheckTests {
     /// Looks for any of `macs`, as paired Macs, at `address` and the
     /// pairing port of `host`, as `identity`.
     private func find(_ macs: [SyntheticHost.Mac], at host: SyntheticHost, as identity: DeviceIdentity,
-                      address: String = "127.0.0.1") async throws -> Result<PairedServerInfo, HostCheckError> {
+                      address: String = "127.0.0.1", accepting: (@Sendable (AnsweringHost) -> Bool)? = nil)
+        async throws -> Result<PairedServerInfo, HostCheckError> {
         var certificates: [UUID: Data] = [:]
         for mac in macs { certificates[try #require(UUID(uuidString: mac.id))] = mac.certificate }
-        let check = checker(identity)
+        let check = checker(identity, accepting: accepting)
         return await outcome { [certificates] () async throws(HostCheckError) in
             try await check.confirm(among: certificates, host: address, port: host.httpPort)
         }
     }
 
     private func find(_ mac: SyntheticHost.Mac, at host: SyntheticHost, as identity: DeviceIdentity,
-                      address: String = "127.0.0.1") async throws -> Result<PairedServerInfo, HostCheckError> {
-        try await find([mac], at: host, as: identity, address: address)
+                      address: String = "127.0.0.1", accepting: (@Sendable (AnsweringHost) -> Bool)? = nil)
+        async throws -> Result<PairedServerInfo, HostCheckError> {
+        try await find([mac], at: host, as: identity, address: address, accepting: accepting)
     }
 
     @Test(.timeLimit(.minutes(1))) func findsTheMacItPairedWith() async throws {
@@ -154,8 +159,34 @@ struct PairedHostCheckTests {
         let identity = try DeviceIdentity.generate()
         let host = try await SyntheticHost(mac: mac, trusting: [identity.certificate])
         defer { host.stop() }
-        _ = try await find(mac, at: host, as: identity, address: "localhost").get()
+        // Only a .local name that another machine answers passes the
+        // address rule, so this test takes any name.
+        _ = try await find(mac, at: host, as: identity, address: "localhost", accepting: AnsweringHost.anyName).get()
         #expect(await host.hostHeaders() == ["localhost:\(host.httpPort)", "127.0.0.1:\(host.httpsPort)"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func stopsBeforeTLSAtANameOtherThanALocalName() async throws {
+        let mac = try SyntheticHost.Mac.make()
+        let identity = try DeviceIdentity.generate()
+        let host = try await SyntheticHost(mac: mac, trusting: [identity.certificate])
+        defer { host.stop() }
+        #expect(try await find(mac, at: host, as: identity, address: "localhost") == .failure(.notFound))
+        #expect(await host.requests() == ["/serverinfo"])
+        #expect(await host.clientCertificates().isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func stopsBeforeTLSAtAMacThatServesOnAnotherAddress() async throws {
+        // As behind a router that forwards to it, the Mac serves on an
+        // address other than the one that answered.
+        let mac = try SyntheticHost.Mac.make()
+        let identity = try DeviceIdentity.generate()
+        let host = try await SyntheticHost(fault: .rewrite(.serverInfo) {
+            $0.replacingOccurrences(of: "<LocalIP>127.0.0.1<", with: "<LocalIP>192.168.1.20<")
+        }, mac: mac, trusting: [identity.certificate])
+        defer { host.stop() }
+        #expect(try await find(mac, at: host, as: identity) == .failure(.notFound))
+        #expect(await host.requests() == ["/serverinfo"])
+        #expect(await host.clientCertificates().isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func doesNotFindAMacWhereNothingListens() async throws {
