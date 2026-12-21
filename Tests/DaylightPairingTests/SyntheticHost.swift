@@ -38,6 +38,10 @@ final class SyntheticHost: @unchecked Sendable {
         case body(Step, String)
         /// Answers `step` with these bytes, then closes the connection.
         case raw(Step, Data)
+        /// Answers `step` with its XML changed by this function.
+        case rewrite(Step, @Sendable (String) -> String)
+        /// Answers `step` with this HTTP status instead of 200 OK.
+        case status(Step, String)
         /// Signs its pairing secret with a key other than its certificate's.
         case secretSignedByAnotherKey
         /// Picks a pairing secret whose signature starts with a zero byte and
@@ -95,6 +99,8 @@ final class SyntheticHost: @unchecked Sendable {
     private var waiters: [(Event, CheckedContinuation<Void, Never>)] = []
     /// The certificates of the devices this host trusts.
     private var trusted: Set<Data>
+    /// Every client certificate that reached the TLS listener, in order.
+    private var offered: [Data] = []
 
     /// A host that is `mac`, or a new Mac, and that already trusts the
     /// devices with these certificates.
@@ -122,7 +128,7 @@ final class SyntheticHost: @unchecked Sendable {
         let verifier = Verifier()
         http = try NWListener(using: Self.parameters(nil))
         https = try NWListener(using: Self.parameters(Self.tls(identity, queue: queue) { leaf in
-            verifier.host?.permitsTLS(leaf) ?? false
+            verifier.host?.receive(leaf) ?? false
         }))
         verifier.host = self
         httpPort = try await start(http, secure: false)
@@ -182,6 +188,14 @@ final class SyntheticHost: @unchecked Sendable {
     func requests() async -> [String] {
         await withCheckedContinuation { continuation in
             queue.async { [self] in continuation.resume(returning: paths) }
+        }
+    }
+
+    /// Every client certificate that reached the TLS listener, in order,
+    /// whether or not the host accepted it.
+    func clientCertificates() async -> [Data] {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in continuation.resume(returning: offered) }
         }
     }
 
@@ -321,6 +335,10 @@ final class SyntheticHost: @unchecked Sendable {
             send(Self.response("200 OK", replacement), on: connection)
         case .raw(let faulty, let bytes) where faulty == step:
             send(bytes, on: connection)
+        case .rewrite(let faulty, let change) where faulty == step:
+            send(Self.response("200 OK", change(body)), on: connection)
+        case .status(let faulty, let status) where faulty == step:
+            send(Self.response(status, body), on: connection)
         default:
             send(Self.response("200 OK", body), on: connection)
         }
@@ -347,6 +365,13 @@ final class SyntheticHost: @unchecked Sendable {
         case .waiting(let client, _, _), .certificate(let client, _), .challenge(let client, _, _, _),
              .proof(let client, _, _), .confirm(let client): client
         }
+    }
+
+    /// Records a client certificate that reached the TLS listener, and says
+    /// whether the host accepts it.
+    private func receive(_ leaf: Data) -> Bool {
+        offered.append(leaf)
+        return permitsTLS(leaf)
     }
 
     /// As the host's `permitsTLS`: the device confirming a pairing, and the
