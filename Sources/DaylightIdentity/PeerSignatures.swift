@@ -16,14 +16,18 @@ public enum PeerRole: UInt8, Sendable {
 public enum SignaturePurpose: Sendable {
     /// An observed endpoint offered to the coordinator during rendezvous.
     case claim
-    /// A client's request, relayed by the account directory, that the host
-    /// start a rendezvous with it.
+    /// A client's request that the host connect with it, sent straight to
+    /// the host or relayed by the account directory.
     case wake
+    /// A host's answer to a request sent to it on its own network, naming
+    /// the port where it listens for that client.
+    case answer
 
     var context: String {
         switch self {
         case .claim: "Daylight/Direct/Claim/v1\0"
         case .wake: "Daylight/Direct/Wake/v1\0"
+        case .answer: "Daylight/Direct/Answer/v1\0"
         }
     }
 }

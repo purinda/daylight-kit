@@ -49,13 +49,31 @@ struct PeerSignatureTests {
                                       signature as CFData, nil))
     }
 
+    @Test(arguments: [(SignaturePurpose.claim, "Claim"), (.wake, "Wake"), (.answer, "Answer")])
+    func signsEachPurposeUnderItsOwnContext(_ purpose: SignaturePurpose, _ name: String) throws {
+        let hostSide = try PeerSigner(identity: host, peerCertificate: client.certificate, role: .host)
+        let payload = Data(repeating: 0xA5, count: 64)
+        let signature = try hostSide.sign(payload, for: purpose)
+        let message = Data("Daylight/Direct/\(name)/v1\0".utf8) + hostSide.pairID + Data([1]) + payload
+        let key = try DeviceIdentity.publicKey(certificate: host.certificate)
+        #expect(SecKeyVerifySignature(key, .rsaSignatureMessagePSSSHA256, message as CFData,
+                                      signature as CFData, nil))
+    }
+
     @Test func aSignatureForOnePurposeNeverPassesForAnother() throws {
         let clientSide = try PeerSigner(identity: client, peerCertificate: host.certificate, role: .client)
         let hostSide = try PeerVerifier(localCertificate: host.certificate, peerCertificate: client.certificate,
                                         role: .host)
         let payload = Data(repeating: 1, count: 64)
-        let signature = try clientSide.sign(payload, for: .claim)
-        #expect(throws: IdentityError.signature) { try hostSide.verify(payload, signature: signature, for: .wake) }
+        let purposes: [SignaturePurpose] = [.claim, .wake, .answer]
+        for signed in purposes {
+            let signature = try clientSide.sign(payload, for: signed)
+            for checked in purposes where checked != signed {
+                #expect(throws: IdentityError.signature) {
+                    try hostSide.verify(payload, signature: signature, for: checked)
+                }
+            }
+        }
     }
 
     @Test func aSignatureNeverPassesAsComingFromTheOtherEnd() throws {
