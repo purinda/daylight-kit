@@ -1,37 +1,34 @@
 import Foundation
 
 extension InputMessage {
-    /// How much one notch of a mouse wheel scrolls.
-    public static let scrollPerNotch: Int16 = 120
+    /// How much one notch of a mouse wheel scrolls, in the host's units.
+    static let scrollPerNotch = 120
     /// How much one point of a precise scroll, such as a trackpad's,
-    /// scrolls.
-    public static let scrollPerPoint: Int16 = 3
+    /// scrolls, in the host's units.
+    static let scrollPerPoint = 3
 
-    /// Scrolls up by `amount`, or down if it is negative.
+    /// Scrolls by `amount` of the host's units along `axis`: up or right, or
+    /// down or left if it is negative. ``Scrolling`` chooses each amount.
     ///
-    /// Amounts count ``scrollPerNotch`` for each notch of a wheel, or
-    /// ``scrollPerPoint`` for each point of a precise scroll. The host
-    /// scrolls by notches when an amount is a multiple of
-    /// ``scrollPerNotch``, and keeps a precise scroll's remainder for the
-    /// next one. An amount of zero throws ``InputMessageError/zero``.
+    /// The host scrolls by notches when an amount is a multiple of
+    /// ``scrollPerNotch``, and otherwise by points, at ``scrollPerPoint`` to
+    /// the point, keeping a part of a point for the next amount. It refuses
+    /// an amount of zero, so `amount` must not be zero.
     ///
     /// The host scrolls only while the pointer is over the picture of the
     /// Mac's display, as for ``button(_:pressed:)``.
-    public static func scroll(vertically amount: Int16) throws(InputMessageError) -> InputMessage {
-        guard amount != 0 else { throw .zero }
-        return InputMessage(.verticalScroll) { fields in
-            // The host requires the amount twice, then a reserved field.
-            fields.appendBigEndian(amount)
-            fields.appendBigEndian(amount)
-            fields.appendZeros(2)
+    static func scroll(_ amount: Int16, along axis: ScrollAxis) -> InputMessage {
+        precondition(amount != 0, "The host refuses a scroll of zero.")
+        switch axis {
+        case .vertical:
+            return InputMessage(.verticalScroll) { fields in
+                // The host requires the amount twice, then a reserved field.
+                fields.appendBigEndian(amount)
+                fields.appendBigEndian(amount)
+                fields.appendZeros(2)
+            }
+        case .horizontal:
+            return InputMessage(.horizontalScroll) { $0.appendBigEndian(amount) }
         }
-    }
-
-    /// Scrolls right by `amount`, or left if it is negative, in the units
-    /// of ``scroll(vertically:)`` and only while the pointer is over the
-    /// picture. An amount of zero throws ``InputMessageError/zero``.
-    public static func scroll(horizontally amount: Int16) throws(InputMessageError) -> InputMessage {
-        guard amount != 0 else { throw .zero }
-        return InputMessage(.horizontalScroll) { $0.appendBigEndian(amount) }
     }
 }
