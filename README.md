@@ -55,7 +55,7 @@ Everything else was written for the kit.
 
 ## Requirements
 
-iOS 17 or macOS 14, Swift 6, Xcode 16 or later.
+iOS 18 or macOS 14, Swift 6, Xcode 16 or later.
 
 ## Testing
 

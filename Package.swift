@@ -6,7 +6,7 @@ import PackageDescription
 // here: nothing from moonlight-common-c, Sunshine or other GPL code.
 let package = Package(
     name: "DaylightKit",
-    platforms: [.iOS(.v17), .macOS(.v14)],
+    platforms: [.iOS(.v18), .macOS(.v14)],
     products: [
         .library(name: "DaylightWire", targets: ["DaylightWire"]),
         .library(name: "DaylightIdentity", targets: ["DaylightIdentity"]),
