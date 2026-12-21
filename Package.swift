@@ -20,13 +20,13 @@ let package = Package(
         .target(name: "DaylightIdentity"),
         .target(name: "DaylightAccount"),
         .target(name: "DaylightPairing", dependencies: ["DaylightIdentity"]),
-        .target(name: "DaylightDirect", dependencies: ["DaylightIdentity", "DaylightWire"]),
+        .target(name: "DaylightDirect", dependencies: ["DaylightIdentity", "DaylightInput", "DaylightWire"]),
         .target(name: "DaylightInput", dependencies: ["DaylightWire"]),
         .testTarget(name: "DaylightWireTests", dependencies: ["DaylightWire"]),
         .testTarget(name: "DaylightIdentityTests", dependencies: ["DaylightIdentity"]),
         .testTarget(name: "DaylightAccountTests", dependencies: ["DaylightAccount"]),
         .testTarget(name: "DaylightPairingTests", dependencies: ["DaylightPairing", "DaylightIdentity"]),
-        .testTarget(name: "DaylightDirectTests", dependencies: ["DaylightDirect", "DaylightIdentity"]),
+        .testTarget(name: "DaylightDirectTests", dependencies: ["DaylightDirect", "DaylightIdentity", "DaylightInput"]),
         .testTarget(name: "DaylightInputTests", dependencies: ["DaylightInput"]),
     ]
 )
