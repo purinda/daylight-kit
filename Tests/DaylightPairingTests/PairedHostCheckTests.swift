@@ -23,7 +23,7 @@ struct PairedHostCheckTests {
         for mac in macs { certificates[try #require(UUID(uuidString: mac.id))] = mac.certificate }
         let check = PairedHostCheck(identity: identity)
         return await outcome { [certificates] () async throws(HostCheckError) in
-            try await check.find(among: certificates, host: address, port: host.httpPort)
+            try await check.confirm(among: certificates, host: address, port: host.httpPort)
         }
     }
 
@@ -163,10 +163,10 @@ struct PairedHostCheckTests {
         let check = PairedHostCheck(identity: try DeviceIdentity.generate())
         let certificates = [UUID(): Data()]
         #expect(await outcome { () async throws(HostCheckError) in
-            try await check.find(among: certificates, host: "", port: PairingClient.port)
+            try await check.confirm(among: certificates, host: "", port: PairingClient.port)
         } == .failure(.notFound))
         #expect(await outcome { () async throws(HostCheckError) in
-            try await check.find(among: certificates, host: "127.0.0.1", port: 0)
+            try await check.confirm(among: certificates, host: "127.0.0.1", port: 0)
         } == .failure(.notFound))
     }
 
