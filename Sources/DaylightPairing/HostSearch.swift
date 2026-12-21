@@ -9,28 +9,39 @@ public enum BonjourEvent: Sendable, Equatable {
     /// in wire form. A service can resolve again when its records change.
     case resolved(BonjourService, host: String, port: UInt16, txt: Data)
     case unresolved(BonjourService)
+    /// Local Network access is denied: the system's alert is still
+    /// unanswered, or access is off in Settings. Every service found so
+    /// far is gone. The search goes on, and reports `ready` once access
+    /// is allowed.
+    case denied
+    /// Browsing is running, so Local Network access is allowed.
+    case ready
 }
 
 /// A source of Bonjour events for ``DiscoveredHost/serviceType``.
 /// ``BonjourBrowser`` searches the local network. Tests and previews can
 /// supply their own.
 public protocol HostBrowsing: Sendable {
-    /// Starts a search that runs until the stream is cancelled. The stream
-    /// fails with ``DiscoveryError/denied`` or ``DiscoveryError/failed``.
+    /// Starts a search that runs until the stream is cancelled. Denied
+    /// access is reported as ``BonjourEvent/denied`` and does not end the
+    /// search. The stream fails only when browsing does, with
+    /// ``DiscoveryError/denied`` or ``DiscoveryError/failed``.
     func events() -> AsyncThrowingStream<BonjourEvent, any Error>
 }
 
 extension HostBrowsing {
-    /// The hosts found so far, as a new list each time it changes. See
-    /// ``HostSearch`` for how events become the list.
-    public func hosts() -> AsyncThrowingStream<[DiscoveredHost], any Error> {
+    /// The search each time it changes: the hosts found so far, and
+    /// whether Local Network access is denied. See ``HostSearch`` for how
+    /// events become them. The stream ends when browsing does, and fails
+    /// with browsing's error.
+    public func updates() -> AsyncThrowingStream<HostSearch, any Error> {
         let events = events()
         return AsyncThrowingStream { continuation in
             let task = Task {
                 var search = HostSearch()
                 do {
                     for try await event in events {
-                        if search.apply(event) { continuation.yield(search.hosts) }
+                        if search.apply(event) { continuation.yield(search) }
                     }
                     continuation.finish()
                 } catch {
@@ -51,6 +62,10 @@ extension HostBrowsing {
 /// to the same host and port are listed once. A service that fails to
 /// resolve, or resolves to something a Daylight host would not advertise,
 /// is left out until it is found again.
+///
+/// While Local Network access is denied the list is empty, since nothing
+/// on the network can be reached. Hosts come back as they are found again
+/// once browsing is ready.
 public struct HostSearch: Sendable {
     private struct Key: Hashable {
         let instance: String
@@ -72,13 +87,29 @@ public struct HostSearch: Sendable {
 
     private var lookups: [Key: Lookup] = [:]
     public private(set) var hosts: [DiscoveredHost] = []
+    /// Whether Local Network access is denied. A ``BonjourEvent/denied``
+    /// event sets it, and ``BonjourEvent/ready`` clears it.
+    public private(set) var accessDenied = false
 
     public init() {}
 
-    /// Applies one event and reports whether ``hosts`` changed.
+    /// Applies one event and reports whether ``hosts`` or ``accessDenied``
+    /// changed. Services reported while access is denied are ignored.
     @discardableResult
     public mutating func apply(_ event: BonjourEvent) -> Bool {
         switch event {
+        case .denied:
+            guard !accessDenied else { return false }
+            accessDenied = true
+            lookups = [:]
+            hosts = []
+            return true
+        case .ready:
+            guard accessDenied else { return false }
+            accessDenied = false
+            return true
+        case _ where accessDenied:
+            return false
         case .found(let service):
             let key = Key(service)
             if let lookup = lookups[key], !lookup.isFailed { return false }

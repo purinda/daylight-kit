@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Testing
+import dnssd
 @testable import DaylightPairing
 
 /// What a Daylight host publishes: its name, `_nvstream._tcp` in `local.`,
@@ -186,6 +187,41 @@ struct HostSearchTests {
         #expect(!foundAgainChanged && movedChanged)
         #expect(search.hosts.map(\.host) == ["10.0.0.9"])
     }
+
+    @Test func reportsDeniedAccessUntilBrowsingIsReady() {
+        var search = HostSearch()
+        let readyFirst = search.apply(.ready)
+        #expect(!readyFirst && !search.accessDenied)
+        let denied = search.apply(.denied)
+        let deniedAgain = search.apply(.denied)
+        #expect(denied && !deniedAgain && search.accessDenied)
+        let ready = search.apply(.ready)
+        let readyAgain = search.apply(.ready)
+        #expect(ready && !readyAgain && !search.accessDenied)
+    }
+
+    @Test func listsNothingWhileAccessIsDenied() throws {
+        var search = HostSearch()
+        search.apply(.found(service()))
+        search.apply(.resolved(service(), host: "10.0.0.1", port: 47989, txt: emptyTXT))
+        #expect(search.hosts.map(\.name) == ["Studio Mac"])
+
+        let denied = search.apply(.denied)
+        #expect(denied && search.hosts.isEmpty)
+        // Nothing reported while access is denied reaches the list.
+        let found = search.apply(.found(service("Office Mac")))
+        let resolved = search.apply(.resolved(service("Office Mac"), host: "10.0.0.2", port: 47989, txt: emptyTXT))
+        #expect(!found && !resolved && search.hosts.isEmpty)
+
+        // Hosts come back only as browsing finds them again.
+        search.apply(.ready)
+        #expect(search.hosts.isEmpty)
+        let resolvedEarly = search.apply(.resolved(service(), host: "10.0.0.1", port: 47989, txt: emptyTXT))
+        #expect(!resolvedEarly && search.hosts.isEmpty)
+        search.apply(.found(service()))
+        search.apply(.resolved(service(), host: "10.0.0.1", port: 47989, txt: emptyTXT))
+        #expect(search.hosts.map(\.name) == ["Studio Mac"])
+    }
 }
 
 private struct ScriptedBrowser: HostBrowsing {
@@ -201,22 +237,47 @@ private struct ScriptedBrowser: HostBrowsing {
 }
 
 struct HostBrowsingTests {
-    @Test func streamsEachChangedListUntilTheSearchEnds() async throws {
+    @Test func streamsEachChangeUntilTheSearchEnds() async throws {
         let other = service("Office Mac", interface: 4)
         let browser = ScriptedBrowser(script: [
             .found(service()), .resolved(service(), host: "10.0.0.1", port: 47989, txt: emptyTXT),
             .found(other), .unresolved(other), .lost(service()),
         ])
         var lists: [[String]] = []
-        for try await hosts in browser.hosts() { lists.append(hosts.map(\.name)) }
+        for try await search in browser.updates() { lists.append(search.hosts.map(\.name)) }
         #expect(lists == [["Studio Mac"], []])
+    }
+
+    @Test func streamsDeniedAccessAndItsRecovery() async throws {
+        // The Local Network alert is up, the user allows access, then a Mac appears.
+        let browser = ScriptedBrowser(script: [
+            .denied, .ready, .found(service()), .resolved(service(), host: "10.0.0.1", port: 47989, txt: emptyTXT),
+        ])
+        var updates: [(Bool, [String])] = []
+        for try await search in browser.updates() { updates.append((search.accessDenied, search.hosts.map(\.name))) }
+        #expect(updates.map(\.0) == [true, false, false])
+        #expect(updates.map(\.1) == [[], [], ["Studio Mac"]])
     }
 
     @Test func endsWithTheSearchFailure() async throws {
         let browser = ScriptedBrowser(script: [.found(service())], failure: .denied)
         await #expect(throws: DiscoveryError.denied) {
-            for try await _ in browser.hosts() {}
+            for try await _ in browser.updates() {}
         }
+    }
+
+    @Test func waitsOutDeniedAccessAndEndsOnlyWhenBrowsingFails() {
+        func dns(_ code: Int) -> NWError { .dns(DNSServiceErrorType(code)) }
+        #expect(BonjourBrowser.reaction(to: .ready) == .access(denied: false))
+        for code in [kDNSServiceErr_PolicyDenied, kDNSServiceErr_NotPermitted, kDNSServiceErr_NoAuth] {
+            #expect(BonjourBrowser.reaction(to: .waiting(dns(code))) == .access(denied: true))
+            #expect(BonjourBrowser.reaction(to: .failed(dns(code))) == .fail(.denied))
+        }
+        #expect(BonjourBrowser.reaction(to: .waiting(.posix(.ENETDOWN))) == .none)
+        #expect(BonjourBrowser.reaction(to: .waiting(dns(kDNSServiceErr_Unknown))) == .none)
+        #expect(BonjourBrowser.reaction(to: .failed(.posix(.ENETDOWN))) == .fail(.failed))
+        #expect(BonjourBrowser.reaction(to: .setup) == .none)
+        #expect(BonjourBrowser.reaction(to: .cancelled) == .none)
     }
 
     @Test func mapsABrowserResultToOneServicePerInterface() {

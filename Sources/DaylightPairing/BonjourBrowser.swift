@@ -9,8 +9,10 @@ import dnssd
 /// instance goes away.
 ///
 /// The app needs Local Network access and an `NSBonjourServices` entry for
-/// `_nvstream._tcp`. Without access the search fails with
-/// ``DiscoveryError/denied``.
+/// `_nvstream._tcp`. While access is denied, including while the system's
+/// Local Network alert waits for an answer, the search reports
+/// ``BonjourEvent/denied`` and keeps going. It finds hosts once access is
+/// allowed.
 public struct BonjourBrowser: HostBrowsing {
     public init() {}
 
@@ -19,6 +21,35 @@ public struct BonjourBrowser: HostBrowsing {
             let search = BonjourSearch(continuation)
             continuation.onTermination = { _ in search.stop() }
             search.start()
+        }
+    }
+}
+
+extension BonjourBrowser {
+    /// What the search does when the browser's state changes.
+    enum Reaction: Equatable {
+        case access(denied: Bool)
+        case fail(DiscoveryError)
+        case none
+    }
+
+    /// Only `failed` ends a search. The browser reports `waiting` with a
+    /// policy error while Local Network access is denied, then `ready`
+    /// once the user allows it, in the system's alert or later in Settings.
+    static func reaction(to state: NWBrowser.State) -> Reaction {
+        switch state {
+        case .ready: .access(denied: false)
+        case .waiting(let error): failure(error) == .denied ? .access(denied: true) : .none
+        case .failed(let error): .fail(failure(error))
+        default: .none
+        }
+    }
+
+    static func failure(_ error: NWError) -> DiscoveryError {
+        guard case .dns(let code) = error else { return .failed }
+        switch Int(code) {
+        case kDNSServiceErr_PolicyDenied, kDNSServiceErr_NotPermitted, kDNSServiceErr_NoAuth: return .denied
+        default: return .failed
         }
     }
 }
@@ -42,6 +73,7 @@ private final class BonjourSearch: @unchecked Sendable {
     private let continuation: AsyncThrowingStream<BonjourEvent, any Error>.Continuation
     private let browser: NWBrowser
     private var resolutions: [BonjourService: Resolution] = [:]
+    private var denied: Bool?
     private var stopped = false
 
     init(_ continuation: AsyncThrowingStream<BonjourEvent, any Error>.Continuation) {
@@ -60,26 +92,31 @@ private final class BonjourSearch: @unchecked Sendable {
     }
 
     private func update(_ state: NWBrowser.State) {
-        switch state {
-        case .failed(let error):
-            finish(Self.failure(error))
-        case .waiting(let error) where Self.failure(error) == .denied:
-            finish(.denied)
-        default:
-            break
+        switch BonjourBrowser.reaction(to: state) {
+        case .access(let denied): access(denied: denied)
+        case .fail(let error): finish(error)
+        case .none: break
         }
     }
 
-    private static func failure(_ error: NWError) -> DiscoveryError {
-        guard case .dns(let code) = error else { return .failed }
-        switch Int(code) {
-        case kDNSServiceErr_PolicyDenied, kDNSServiceErr_NotPermitted, kDNSServiceErr_NoAuth: return .denied
-        default: return .failed
+    /// Denial forgets every service, since none can be reached without
+    /// access. When access returns, the browser's current results are
+    /// found again, whether or not it reports them as changes.
+    private func access(denied: Bool) {
+        guard !stopped, self.denied != denied else { return }
+        self.denied = denied
+        if denied {
+            resolutions.values.forEach { $0.cancel() }
+            resolutions = [:]
+            continuation.yield(.denied)
+        } else {
+            continuation.yield(.ready)
+            browser.browseResults.flatMap(services).forEach(found)
         }
     }
 
     private func apply(_ changes: Set<NWBrowser.Result.Change>) {
-        guard !stopped else { return }
+        guard !stopped, denied != true else { return }
         for change in changes {
             switch change {
             case .added(let result):
