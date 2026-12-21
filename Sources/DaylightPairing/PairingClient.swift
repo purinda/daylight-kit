@@ -23,13 +23,15 @@ import Security
 /// it. IPv4 is the only family a host listens on, so a first reply from any
 /// other address fails with ``PairingError/noHost``.
 ///
-/// As the Mac app does, pairing goes on only where the address leads
-/// straight to the Mac. The address as given must be the IPv4 address that
-/// answered, or a `.local` name that an address other than loopback
-/// answered. The Mac must also say that it serves on the IPv4 address that
-/// answered: in its anonymous reply, before its owner is asked for the PIN,
-/// and again over the pinned connection. So a DNS name, or an address that
-/// reaches the Mac through a router, never pairs.
+/// Pairing goes on only where the address leads straight to the Mac. The
+/// address as given must be the IPv4 address that answered, or a host name,
+/// which counts as the address it led to: a `.local` name or any other, but
+/// not one that leads to this device. The Mac must also say that it serves
+/// on the IPv4 address that answered: in its anonymous reply, before its
+/// owner is asked for the PIN, and again over the pinned connection. So an
+/// address that reaches the Mac through a router's forwarded port never
+/// pairs, however it is written, and an IPv6 address is refused before
+/// anything is sent.
 public struct PairingClient: Sendable {
     /// The port a Daylight host takes pairing requests on.
     public static let port: UInt16 = 47989
@@ -42,7 +44,7 @@ public struct PairingClient: Sendable {
     private let approvalWindow: Duration
     private let requestTimeout: Duration
     /// Which addresses as given pairing goes on from. Only tests choose a
-    /// rule other than ``AnsweringHost/isLocal``, which no name passes on
+    /// rule other than ``AnsweringHost/isDirect``, which no name passes on
     /// loopback.
     private let accepts: @Sendable (AnsweringHost) -> Bool
 
@@ -52,7 +54,7 @@ public struct PairingClient: Sendable {
     }
 
     init(identity: DeviceIdentity, approvalWindow: Duration, requestTimeout: Duration,
-         accepting accepts: @escaping @Sendable (AnsweringHost) -> Bool = { $0.isLocal }) {
+         accepting accepts: @escaping @Sendable (AnsweringHost) -> Bool = { $0.isDirect }) {
         self.identity = identity
         self.approvalWindow = approvalWindow
         self.requestTimeout = requestTimeout
@@ -90,7 +92,9 @@ public struct PairingClient: Sendable {
     /// stores nothing.
     public func pair(with id: UUID, host: String, port: UInt16 = Self.port,
                      pin: PairingPIN) async throws(PairingError) -> PairedHost {
-        guard !host.isEmpty, let target = NWEndpoint.Port(rawValue: port), port != 0 else { throw .noHost }
+        guard AnsweringHost.canAnswer(at: host), let target = NWEndpoint.Port(rawValue: port), port != 0 else {
+            throw .noHost
+        }
         let own: PairingCertificate
         do throws(PairingError) { own = try PairingCertificate(der: identity.certificate) } catch { throw .failed }
 

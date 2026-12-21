@@ -142,7 +142,7 @@ struct PairingClientTests {
         #expect(await host.hostHeaders() == ["localhost:\(host.httpPort)", http, http, http, http, https, https])
     }
 
-    @Test(.timeLimit(.minutes(1))) func refusesANameOtherThanALocalNameBeforeThePIN() async throws {
+    @Test(.timeLimit(.minutes(1))) func refusesANameThatLeadsToThisDeviceBeforeThePIN() async throws {
         let host = try await SyntheticHost()
         defer { host.stop() }
         let client = client(try DeviceIdentity.generate())
@@ -350,6 +350,20 @@ struct PairingClientTests {
         }
         #expect(result == .failure(.noHost))
         #expect(await host.requests() == ["/serverinfo"])
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["::1", "[::1]", "fd00::20", "fe80::1%en0", "[fe80::1%en0]", "127.0.0.01"])
+    func contactsNoHostAtAnAddressNoneCanAnswerAt(_ address: String) async throws {
+        // Were the address contacted, the cancelled task would end that
+        // first, as `cancellingFirstContactsNoHost` shows.
+        let client = PairingClient(identity: try DeviceIdentity.generate())
+        let pairing = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await outcome { () async throws(PairingError) in
+                try await client.pair(with: UUID(uuidString: otherID)!, host: address, pin: Self.pin)
+            }
+        }
+        #expect(await pairing.value == .failure(.noHost))
     }
 
     @Test func refusesAnEmptyAddressOrPortZero() async throws {

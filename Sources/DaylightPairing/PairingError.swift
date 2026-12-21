@@ -8,10 +8,10 @@ public enum PairingError: Error, Equatable, Sendable {
     /// address: nothing accepted the connection, nothing replied in time,
     /// or the reply was not a Daylight host's. Also when the host that
     /// answered is not the Mac that pairing named, and when the address does
-    /// not lead straight to the Mac: it is a name other than a `.local`
-    /// name, or the Mac serves on an address other than the one that
-    /// answered, as behind a router that forwards to it. Either way the
-    /// Mac's owner was not asked for the PIN.
+    /// not lead straight to the Mac: it is an IPv6 address, which no Mac
+    /// serves on, a name that leads to this device, or the Mac serves on an
+    /// address other than the one that answered, as behind a router that
+    /// forwards to it. Either way the Mac's owner was not asked for the PIN.
     case noHost
     /// The Mac answered at first, then stopped answering, or the connection
     /// failed before pairing finished.

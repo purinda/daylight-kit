@@ -352,8 +352,8 @@ struct PairedHostFindTests {
         let host = try await SyntheticHost()
         defer { host.stop() }
         let check = checker(try DeviceIdentity.generate())
-        // A name other than a .local name, and a Mac that serves on another
-        // address, as behind a router.
+        // A name that leads to this device, and a Mac that serves on
+        // another address, as behind a router.
         #expect(await outcome { () async throws(HostCheckError) in
             try await check.check(among: [], host: "localhost", port: host.httpPort)
         } == .failure(.notFound))
@@ -365,6 +365,20 @@ struct PairedHostFindTests {
             try await check.check(among: [], host: "127.0.0.1", port: routed.httpPort)
         } == .failure(.notFound))
         #expect(await routed.requests() == ["/serverinfo"])
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["::1", "[::1]", "fd00::20", "fe80::1%en0", "[fe80::1%en0]", "127.0.0.01"])
+    func contactsNoHostAtAnAddressNoneCanAnswerAt(_ address: String) async throws {
+        // Were the address contacted, the cancelled task would end that
+        // first, as `cancellingACheckContactsNoHost` shows.
+        let check = checker(try DeviceIdentity.generate())
+        let checking = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await outcome { () async throws(HostCheckError) in
+                try await check.check(among: [], host: address)
+            }
+        }
+        #expect(await checking.value == .failure(.notFound))
     }
 
     @Test(.timeLimit(.minutes(1))) func findsNoHostWhereNothingAnswers() async throws {

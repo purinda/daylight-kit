@@ -159,13 +159,13 @@ struct PairedHostCheckTests {
         let identity = try DeviceIdentity.generate()
         let host = try await SyntheticHost(mac: mac, trusting: [identity.certificate])
         defer { host.stop() }
-        // Only a .local name that another machine answers passes the
-        // address rule, so this test takes any name.
+        // Only a name that another machine answers passes the address
+        // rule, so this test takes any name.
         _ = try await find(mac, at: host, as: identity, address: "localhost", accepting: AnsweringHost.anyName).get()
         #expect(await host.hostHeaders() == ["localhost:\(host.httpPort)", "127.0.0.1:\(host.httpsPort)"])
     }
 
-    @Test(.timeLimit(.minutes(1))) func stopsBeforeTLSAtANameOtherThanALocalName() async throws {
+    @Test(.timeLimit(.minutes(1))) func stopsBeforeTLSAtANameThatLeadsToThisDevice() async throws {
         let mac = try SyntheticHost.Mac.make()
         let identity = try DeviceIdentity.generate()
         let host = try await SyntheticHost(mac: mac, trusting: [identity.certificate])

@@ -31,14 +31,33 @@ struct AnsweringHost: Equatable, Sendable {
         .hostPort(host: .ipv4(address), port: NWEndpoint.Port(rawValue: port) ?? .any)
     }
 
-    /// Whether the address as given can lead only to a host on this
-    /// network, as the Mac app requires: it is the IPv4 address that
-    /// answered, or a `.local` name, with or without the dot Bonjour ends
-    /// one with, that an address other than loopback answered. A DNS name
-    /// fails, even one that leads to a Mac on this network.
-    var isLocal: Bool {
+    /// Whether the address as given leads straight to one other machine, as
+    /// far as this device can tell: it is the IPv4 address that answered, or
+    /// a host name that such a machine's address answered. A name counts as
+    /// the address it led to, so it proves what typing that address would,
+    /// and no more. An address that is never one other machine's fails, such
+    /// as loopback, multicast or broadcast.
+    ///
+    /// The host must also say that it serves on the address that answered.
+    /// That is what rules out a router's forwarded port.
+    var isDirect: Bool {
         if let literal = HostAddress.ipv4(given) { return literal == ipv4 }
-        let name = given.hasSuffix(".") ? given.dropLast() : Substring(given)
-        return name.count > ".local".count && name.lowercased().hasSuffix(".local") && ipv4.first != 127
+        guard let network = ipv4.first else { return false }
+        return network != 0 && network != 127 && network < 224
+    }
+
+    /// Whether a host can answer at `given`: an IPv4 address as the host
+    /// writes one, or a host name, with or without the dot that ends a full
+    /// one. Nothing is sent to any other address. A host listens on IPv4
+    /// only, so none answers at an IPv6 address. A name that ends in a
+    /// number is an IPv4 address written another way, and may lead
+    /// elsewhere than it reads: the system takes 192.168.276 for
+    /// 192.168.1.20.
+    static func canAnswer(at given: String) -> Bool {
+        if HostAddress.ipv4(given) != nil { return true }
+        let name = given.hasSuffix(".") ? String(given.dropLast()) : given
+        guard HostAddress.isName(name), let last = name.split(separator: ".").last?.lowercased() else { return false }
+        let isNumber = last.allSatisfy(\.isNumber) || last.hasPrefix("0x") && last.dropFirst(2).allSatisfy(\.isHexDigit)
+        return !isNumber
     }
 }

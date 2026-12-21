@@ -42,4 +42,14 @@ public struct HostAddress: Sendable, Hashable, Codable {
         }
         return address
     }
+
+    /// Whether `text` is written as a host name: up to 253 bytes of labels
+    /// separated by dots, each 1 to 63 bytes of letters, digits, hyphens and
+    /// underscores with no hyphen at either end. IPv4 addresses are too.
+    static func isName(_ text: String) -> Bool {
+        text.utf8.count <= 253 && text.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { label in
+            (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-"
+                && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        }
+    }
 }

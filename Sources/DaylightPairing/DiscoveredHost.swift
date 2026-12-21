@@ -102,11 +102,6 @@ public struct DiscoveredHost: Sendable, Hashable, Identifiable {
                 && parts[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })) else { return nil }
             return value
         }
-        guard !value.isEmpty, value.utf8.count <= 253 else { return nil }
-        for label in value.split(separator: ".", omittingEmptySubsequences: false) {
-            guard (1...63).contains(label.utf8.count), label.first != "-", label.last != "-",
-                  label.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
-        }
-        return value
+        return HostAddress.isName(value) ? value : nil
     }
 }

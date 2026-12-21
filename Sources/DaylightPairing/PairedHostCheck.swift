@@ -12,8 +12,8 @@ public enum HostCheckError: Error, Equatable, Sendable {
     /// Nothing may answer there, another device may, or the Mac may no
     /// longer trust this device. For `check`, nothing answered there as a
     /// host. Neither goes on at an address that does not lead straight to
-    /// the host: a name other than a `.local` name, or an address a router
-    /// forwards to it.
+    /// the host: an IPv6 address, a name that leads to this device, or an
+    /// address a router forwards to the host.
     case notFound
     /// Local Network access is off for this app.
     case localNetworkDenied
@@ -30,11 +30,12 @@ public enum HostCheckError: Error, Equatable, Sendable {
 /// At an address it reads the anonymous `/serverinfo` once, for the host's
 /// ID, name, TLS port and address. It goes on only where the address leads
 /// straight to the host, as pairing requires: the address as given must be
-/// the IPv4 address that answered, or a `.local` name that an address
-/// other than loopback answered, and the host must say that it serves on
-/// the IPv4 address that answered. Nothing authenticates that reply, so
-/// its ID only chooses which certificate to expect, and the address only
-/// stops early where no Mac could pass.
+/// the IPv4 address that answered, or a host name that does not lead to
+/// this device, and the host must say that it serves on the IPv4 address
+/// that answered. An IPv6 address is refused before anything is sent.
+/// Nothing authenticates that reply, so its ID only chooses which
+/// certificate to expect, and the address only stops early where no Mac
+/// could pass.
 /// If the ID is a paired Mac's, then, over TLS to the IPv4 address that
 /// answered, it presents this device's identity and accepts only that
 /// Mac's certificate. A host with another certificate never receives this
@@ -52,14 +53,14 @@ public struct PairedHostCheck: Sendable {
     private let identity: DeviceIdentity
     private let requestTimeout: Duration
     /// Which addresses as given the check goes on from. Only tests choose a
-    /// rule other than ``AnsweringHost/isLocal``, which no name passes on
+    /// rule other than ``AnsweringHost/isDirect``, which no name passes on
     /// loopback.
     private let accepts: @Sendable (AnsweringHost) -> Bool
 
     /// A check that presents `identity`, the identity this device pairs
     /// with. Each request fails once `requestTimeout` has passed.
     public init(identity: DeviceIdentity, requestTimeout: Duration = Self.requestTimeout) {
-        self.init(identity: identity, requestTimeout: requestTimeout, accepting: { $0.isLocal })
+        self.init(identity: identity, requestTimeout: requestTimeout, accepting: { $0.isDirect })
     }
 
     init(identity: DeviceIdentity, requestTimeout: Duration,
@@ -159,7 +160,9 @@ public struct PairedHostCheck: Sendable {
     /// or where the address doesn't lead straight to the host.
     func look(among certificates: [UUID: Data], host: String,
               port: UInt16) async throws(HostCheckError) -> (claim: ServerInfo, proof: PairedServerInfo?) {
-        guard !host.isEmpty, let target = NWEndpoint.Port(rawValue: port), port != 0 else { throw .notFound }
+        guard AnsweringHost.canAnswer(at: host), let target = NWEndpoint.Port(rawValue: port), port != 0 else {
+            throw .notFound
+        }
         let first: HTTPExchange.Reply
         do throws(ExchangeError) {
             first = try await HTTPExchange.send(HTTPRequest.get("/serverinfo", [], host: host, port: port),
