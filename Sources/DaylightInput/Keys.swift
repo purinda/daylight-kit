@@ -54,6 +54,39 @@ extension InputMessage {
             fields.appendZeros(2)
         }
     }
+
+    /// Presses a key once on the Mac with `modifiers` held, as a real
+    /// keyboard would, and returns the messages to send, in order. One call
+    /// is one press, as from the desktop's key row.
+    ///
+    /// The key of each modifier goes down first, in the order Control,
+    /// Option, Shift, Command. Then the key goes down and up, and the
+    /// modifier keys go up in the reverse order. The modifier keys are the
+    /// left-hand ones. Each message carries the modifiers held once it
+    /// takes effect, so a modifier key's press carries its own modifier and
+    /// its release does not.
+    ///
+    /// `usage` is the key's USB HID usage, as for
+    /// ``key(_:pressed:modifiers:)``. A modifier key is not pressed twice:
+    /// Left Shift with Shift is one press of Left Shift.
+    ///
+    /// This assumes that no modifier key is held as the press begins. A key
+    /// the host cannot press throws ``InputMessageError/unsupportedKey(_:)``,
+    /// and nothing is sent.
+    public static func press(_ usage: Int, modifiers: KeyModifiers = []) throws(InputMessageError) -> [InputMessage] {
+        guard KeyCodes.key(forUsage: usage) != nil else { throw .unsupportedKey(usage) }
+        let around = KeyCodes.keysForModifiers.filter { modifiers.contains($0.modifier) && $0.usage != usage }
+            .map(\.usage)
+        let steps = around.map { ($0, true) } + [(usage, true), (usage, false)] + around.reversed().map { ($0, false) }
+        var down: [Int] = []
+        var messages: [InputMessage] = []
+        for (next, pressed) in steps {
+            if pressed { down.append(next) } else { down.removeAll { $0 == next } }
+            let held = down.reduce(into: KeyModifiers()) { $0.formUnion(KeyCodes.modifierOfKey[$1] ?? []) }
+            messages.append(try key(next, pressed: pressed, modifiers: held))
+        }
+        return messages
+    }
 }
 
 /// The code the host expects for each key: a Windows virtual-key code,
@@ -68,6 +101,19 @@ enum KeyCodes {
 
     /// The bit, sent with the modifiers, that marks an extended key.
     static let extended: UInt8 = 1 << 4
+
+    /// The modifier each modifier key holds, by HID usage.
+    static let modifierOfKey: [Int: KeyModifiers] = [
+        0xE0: .control, 0xE1: .shift, 0xE2: .option, 0xE3: .command,
+        0xE4: .control, 0xE5: .shift, 0xE6: .option, 0xE7: .command,
+    ]
+
+    /// The key ``InputMessage/press(_:modifiers:)`` holds for each
+    /// modifier, by HID usage, in the order they go down: the left-hand
+    /// Control, Option, Shift and Command, in the order macOS lists them.
+    static let keysForModifiers: [(modifier: KeyModifiers, usage: Int)] = [
+        (.control, 0xE0), (.option, 0xE2), (.shift, 0xE1), (.command, 0xE3),
+    ]
 
     /// The key with HID usage `usage`, or nil if the host cannot press it.
     static func key(forUsage usage: Int) -> Key? {
