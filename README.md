@@ -37,6 +37,7 @@ Record every file adapted from elsewhere here, for the licence review.
 | `DaylightPairing/DiscoveredHost.swift`, `HostSearch.swift` | The Daylight Mac app's `ComputerDiscovery.swift`, and the host's `HostDiscovery.swift` for what a host publishes | As above. Host name checks, the display name, and one entry per Mac across interfaces. |
 | `DaylightPairing/BonjourBrowser.swift` | The Daylight Mac app's `Bonjour.swift` | As above. The DNS-SD resolve and its callback context. Browsing uses `NWBrowser` instead. |
 | `DaylightIdentity/DeviceIdentity.swift`, `nameOnMac` only | The Daylight host's `HostPanelModel.swift` (`HostDevice.name(for:)`) | As above. The label a Mac shows for a pairing device, computed the same way. |
+| `DaylightPairing/PairingError.swift` | The Daylight host's `HostPairing.swift` and the replies in `HostRuntime.swift` | As above. Which failures the client can tell apart, from how the host ends each request. |
 
 Everything else was written for the kit.
 
