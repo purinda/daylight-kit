@@ -43,6 +43,8 @@ Record every file adapted from elsewhere here, for the licence review.
 | `DaylightPairing/PairingHTTP.swift` | The request reader in the Daylight host's `ControlListener.swift` and `HostRequestListener.swift`, and the responses in `HostRuntime.swift` | As above. |
 | `DaylightPairing/HostReply.swift` | The replies in the Daylight host's `HostRuntime.swift` and `HostPairing.swift` | As above. |
 | `Tests/DaylightPairingTests/HostReplyTests.swift`, the `/serverinfo` fixture only | The Daylight host's `Tests/DaylightHostingTests/Fixtures/anonymous.xml` | As above. |
+| `DaylightPairing/HTTPExchange.swift` | The Daylight host's `ControlListener.swift`, `HostRequestListener.swift` and `HostPairing.swift`, for one request per connection and how a held request is withdrawn | As above. |
+| `Tests/DaylightPairingTests/SyntheticHost.swift` | The Daylight host's `HostPairing.swift`, `HostRuntime.swift` and `ControlListener.swift` | As above. A test host with its own arithmetic, so it shares no code with the client it tests. |
 
 Everything else was written for the kit.
 
