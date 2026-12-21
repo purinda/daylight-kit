@@ -35,6 +35,8 @@ extension InputMessage {
     ///
     /// `modifiers` are the modifier keys held at the time. The host adds
     /// them to the Mac's key event, with any modifier keys it holds down.
+    /// The message also carries the extended bit for the keys Daylight's
+    /// Mac client marks extended.
     ///
     /// The host ignores a second press of a key it holds, and a release of
     /// a key it does not hold.
@@ -71,8 +73,14 @@ enum KeyCodes {
     static func key(forUsage usage: Int) -> Key? {
         // Keypad Enter has Return's code, marked extended.
         if usage == 0x58 { return Key(code: 0x0D, extended: true) }
-        return codes[usage].map { Key(code: $0, extended: false) }
+        return codes[usage].map { Key(code: $0, extended: extendedCodes.contains($0)) }
     }
+
+    /// The codes sent with the extended bit, as Daylight's Mac client
+    /// sends them: Page Up, Page Down, End, Home, the arrows, Insert and
+    /// Forward Delete (0x21 to 0x2E), Keypad /, Right Control, Right
+    /// Option and both Command keys. Keypad Enter is extended too.
+    static let extendedCodes: Set<UInt8> = Set(0x21...0x2E).union([0x6F, 0xA3, 0xA5, 0x5B, 0x5C])
 
     /// The code of each key the host can press, by HID usage, except
     /// Keypad Enter.
@@ -115,6 +123,7 @@ enum KeyCodes {
             0x62: 0x60, // Keypad 0
             0x63: 0x6E, // Keypad .
             0x64: 0xE2, // The extra key on ISO keyboards, which the Mac presses as Section
+            0x67: 0xBB, // Keypad =, which the Mac presses as the = key, as Daylight's Mac client sends it
             0xE0: 0xA2, // Left Control
             0xE1: 0xA0, // Left Shift
             0xE2: 0xA4, // Left Option

@@ -24,9 +24,29 @@ struct KeyTests {
         #expect(try InputMessage.key(0x58, pressed: false, modifiers: .shift).bytes == Data(released))
     }
 
-    @Test func marksOnlyKeypadEnterExtended() throws {
+    /// The keys Daylight's Mac client marks extended, by HID usage, written
+    /// out apart from the kit's rule: Insert, Home, Page Up, Forward Delete,
+    /// End, Page Down and the four arrows; Keypad / and Keypad Enter; Right
+    /// Control and Right Option; and both Command keys.
+    private static let extendedUsages: Set<Int> = [0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50, 0x51, 0x52,
+                                                   0x54, 0x58, 0xE4, 0xE6, 0xE3, 0xE7]
+
+    @Test func marksTheKeysTheMacClientMarksExtended() throws {
+        // Return and Keypad Enter share a code, told apart by the bit.
         #expect(try InputMessage.key(0x28, pressed: true).bytes == pressed(0x0D))
         #expect(try InputMessage.key(0x58, pressed: true).bytes == pressed(0x0D, 0x10))
+        // The bit stays set on release, and beside every modifier.
+        #expect(try InputMessage.key(0x52, pressed: true, modifiers: .shift).bytes == pressed(0x26, 0x11))
+        var released = pressed(0x26, 0x1F)
+        released[4] = 4
+        #expect(try InputMessage.key(0x52, pressed: false, modifiers: KeyModifiers(rawValue: 0xFF)).bytes == released)
+        // The left and right modifier keys differ, as on the Mac client.
+        #expect(try InputMessage.key(0xE0, pressed: true).bytes == pressed(0xA2))
+        #expect(try InputMessage.key(0xE4, pressed: true).bytes == pressed(0xA3, 0x10))
+        #expect(try InputMessage.key(0xE2, pressed: true).bytes == pressed(0xA4))
+        #expect(try InputMessage.key(0xE6, pressed: true).bytes == pressed(0xA5, 0x10))
+        #expect(try InputMessage.key(0xE1, pressed: true).bytes == pressed(0xA0))
+        #expect(try InputMessage.key(0xE5, pressed: true).bytes == pressed(0xA1))
     }
 
     @Test func sendsTheFourModifiersAndNothingElse() throws {
@@ -40,7 +60,7 @@ struct KeyTests {
 
     /// The code the host expects for each key, by HID usage, written out
     /// apart from the kit's table. Keypad Enter is left out: it shares
-    /// Return's code.
+    /// Return's code, and the test above covers it.
     private static let expected: [(usage: Int, code: UInt8)] = {
         var pairs: [(usage: Int, code: UInt8)] = []
         // The letter keys are usages 4 to 29, and their codes are the
@@ -66,19 +86,21 @@ struct KeyTests {
             (0x39, 0x14), (0x49, 0x2D), (0x4A, 0x24), (0x4B, 0x21), (0x4C, 0x2E), (0x4D, 0x23), (0x4E, 0x22),
             (0x4F, 0x27), (0x50, 0x25), (0x51, 0x28), (0x52, 0x26), // Right, Left, Down, Up
             (0x53, 0x90), (0x54, 0x6F), (0x55, 0x6A), (0x56, 0x6D), (0x57, 0x6B), (0x63, 0x6E), (0x64, 0xE2),
+            (0x67, 0xBB), // Keypad =, as the = key
             (0xE0, 0xA2), (0xE1, 0xA0), (0xE2, 0xA4), (0xE3, 0x5B), // Left Control, Shift, Option, Command
             (0xE4, 0xA3), (0xE5, 0xA1), (0xE6, 0xA5), (0xE7, 0x5C), // Right Control, Shift, Option, Command
         ]
     }()
 
     @Test func pressesEachKeyWithTheCodeTheHostExpects() throws {
-        #expect(Self.expected.count == 109)
+        #expect(Self.expected.count == 110)
         for (usage, code) in Self.expected {
-            #expect(try InputMessage.key(usage, pressed: true).bytes == pressed(code), "usage \(usage)")
+            let modifiers: UInt8 = Self.extendedUsages.contains(usage) ? 0x10 : 0
+            #expect(try InputMessage.key(usage, pressed: true).bytes == pressed(code, modifiers), "usage \(usage)")
         }
     }
 
-    @Test(arguments: [0x00, 0x01, 0x03, 0x46, 0x47, 0x48, 0x65, 0x66, 0x67, 0x70, 0x73, 0x7F, 0xE8, -1, 0x1_0004])
+    @Test(arguments: [0x00, 0x01, 0x03, 0x46, 0x47, 0x48, 0x65, 0x66, 0x70, 0x73, 0x7F, 0xE8, -1, 0x1_0004])
     func refusesAKeyTheHostCannotPress(_ usage: Int) {
         #expect(outcome { () throws(InputMessageError) in try InputMessage.key(usage, pressed: true) }
                 == .failure(.unsupportedKey(usage)))
@@ -94,10 +116,10 @@ struct KeyTests {
                 if pressed { pressable += 1 }
             }
         }
-        // 26 letters, 10 digits, 20 function keys, 17 on the keypad, 8
+        // 26 letters, 10 digits, 20 function keys, 18 on the keypad, 8
         // modifiers, 12 symbol keys, and Return, Escape, Delete, Tab, Space,
         // Caps Lock, Insert, Home, Page Up, Forward Delete, End, Page Down,
         // the four arrows and the extra ISO key.
-        #expect(pressable == 110)
+        #expect(pressable == 111)
     }
 }
