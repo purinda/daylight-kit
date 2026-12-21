@@ -9,7 +9,9 @@ import Testing
 /// message carries, less a released modifier key's own, with those of the
 /// modifier keys the host holds. Keys are told apart by the code each
 /// message carries, as each code the kit sends names a different Mac key,
-/// and Keypad Enter by its extended bit.
+/// and Keypad Enter by its extended bit. Text it types exactly with no
+/// modifier key held, and otherwise takes as presses of its characters'
+/// keys with those modifiers.
 private struct HostKeys {
     /// A key event the Mac gets.
     struct Event: Equatable {
@@ -18,11 +20,18 @@ private struct HostKeys {
         let modifiers: UInt8
     }
 
+    /// Text the Mac gets, and the modifiers held as it does.
+    struct Typed: Equatable {
+        let text: String
+        let modifiers: UInt8
+    }
+
     /// The modifier each modifier key holds, by its code.
     static let modifierOfCode: [Int: UInt8] = [0xA0: 1, 0xA1: 1, 0xA2: 2, 0xA3: 2, 0xA4: 4, 0xA5: 4, 0x5B: 8, 0x5C: 8]
 
     private(set) var held: [Int] = []
     private(set) var events: [Event] = []
+    private(set) var typed: [Typed] = []
     private(set) var ignored = 0
 
     var heldModifiers: UInt8 {
@@ -32,6 +41,9 @@ private struct HostKeys {
     mutating func take(_ message: InputMessage) {
         #expect(HostRules.accept(message.bytes))
         let bytes = [UInt8](message.bytes)
+        if bytes[4] == 0x17 {
+            return typed.append(Typed(text: String(decoding: bytes[8...], as: UTF8.self), modifiers: heldModifiers))
+        }
         let down = bytes[4] == 3
         let key = bytes[9] == 0x0D && bytes[11] & 0x10 != 0 ? 0x10D : Int(bytes[9])
         if down {
@@ -124,5 +136,52 @@ struct PressTests {
             }
         }
         #expect(pressed == 111)
+    }
+
+    @Test func pressesACharactersKeyWithItsModifiersHeld() throws {
+        func press(_ character: Character, _ modifiers: KeyModifiers) throws -> [Data] {
+            try InputMessage.press(keyFor: character, modifiers: modifiers).map(\.bytes)
+        }
+        // Command-C.
+        #expect(try press("c", .command) == [
+            key(true, 0x5B, 0x18), Data([0, 0, 0, 5, 0x17, 0, 0, 0, 0x63]), key(false, 0x5B, 0x10),
+        ])
+        // Control-Shift-é, a key only some layouts have.
+        #expect(try press("\u{e9}", [.shift, .control]) == [
+            key(true, 0xA2, 0x02), key(true, 0xA0, 0x03), Data([0, 0, 0, 6, 0x17, 0, 0, 0, 0xc3, 0xa9]),
+            key(false, 0xA0, 0x02), key(false, 0xA2, 0x00),
+        ])
+        // A capital is sent as it is, and holds no Shift of its own.
+        #expect(try press("C", .command) == [
+            key(true, 0x5B, 0x18), Data([0, 0, 0, 5, 0x17, 0, 0, 0, 0x43]), key(false, 0x5B, 0x10),
+        ])
+    }
+
+    @Test func holdsExactlyTheModifiersAskedForAroundACharacter() throws {
+        for bits in UInt8(0)...255 {
+            let modifiers = KeyModifiers(rawValue: bits)
+            for character: Character in ["c", "?", "\u{e9}", "\u{1f468}\u{200d}\u{1f469}"] {
+                let messages = try InputMessage.press(keyFor: character, modifiers: modifiers)
+                var host = HostKeys()
+                for message in messages {
+                    host.take(message)
+                    if message.bytes[4] != 0x17 { #expect(message.bytes[11] & 0x0F == host.heldModifiers) }
+                }
+                #expect(host.typed == [HostKeys.Typed(text: String(character), modifiers: bits & 0x0F)])
+                #expect(host.ignored == 0 && host.held.isEmpty)
+                // Without modifiers the character is only typed.
+                if bits & 0x0F == 0 { #expect(try messages == InputMessage.text(String(character))) }
+            }
+        }
+    }
+
+    @Test func refusesACharacterThatIsAKeyOfItsOwn() {
+        for character: Character in ["\r", "\n", "\r\n", "\t", "\u{1b}", "\u{7f}", "\u{8}", "\u{f700}"] {
+            for modifiers: KeyModifiers in [[], .command] {
+                #expect(outcome { () throws(InputMessageError) in
+                    try InputMessage.press(keyFor: character, modifiers: modifiers)
+                } == .failure(.unsupportedText), "\(character.debugDescription)")
+            }
+        }
     }
 }

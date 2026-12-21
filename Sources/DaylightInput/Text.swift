@@ -10,7 +10,7 @@ extension InputMessage {
     /// The Mac types each character exactly as given, whatever its keyboard
     /// layout, and even if no key types it. This assumes that no modifier
     /// key is held: with one held, the host presses each character's key
-    /// instead.
+    /// instead, as ``press(keyFor:modifiers:)`` has it do.
     ///
     /// Return, Tab, Escape, Delete and the arrows are keys, not text, so
     /// send them with ``press(_:modifiers:)``. Text with any control

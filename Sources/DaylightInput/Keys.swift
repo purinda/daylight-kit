@@ -74,18 +74,50 @@ extension InputMessage {
     /// the host cannot press throws ``InputMessageError/unsupportedKey(_:)``,
     /// and nothing is sent.
     public static func press(_ usage: Int, modifiers: KeyModifiers = []) throws(InputMessageError) -> [InputMessage] {
-        guard KeyCodes.key(forUsage: usage) != nil else { throw .unsupportedKey(usage) }
         let around = KeyCodes.keysForModifiers.filter { modifiers.contains($0.modifier) && $0.usage != usage }
-            .map(\.usage)
-        let steps = around.map { ($0, true) } + [(usage, true), (usage, false)] + around.reversed().map { ($0, false) }
-        var down: [Int] = []
-        var messages: [InputMessage] = []
-        for (next, pressed) in steps {
-            if pressed { down.append(next) } else { down.removeAll { $0 == next } }
-            let held = down.reduce(into: KeyModifiers()) { $0.formUnion(KeyCodes.modifierOfKey[$1] ?? []) }
-            messages.append(try key(next, pressed: pressed, modifiers: held))
+        let held = around.reduce(into: KeyModifiers()) { $0.formUnion($1.modifier) }
+        let own = KeyCodes.modifierOfKey[usage] ?? []
+        return try holding(around, during: [key(usage, pressed: true, modifiers: held.union(own)),
+                                            key(usage, pressed: false, modifiers: held)])
+    }
+
+    /// Presses the key that types `character` on the Mac once, with
+    /// `modifiers` held, and returns the messages to send, in order.
+    /// Command with `c` is the Mac's Command-C on any keyboard layout, as
+    /// the host finds the key in the layout the Mac uses.
+    ///
+    /// The modifier keys go down and up around the character as they do for
+    /// ``press(_:modifiers:)``, and as there, this assumes that none is held
+    /// as the press begins.
+    ///
+    /// The host ignores a letter's case here, as a phone's keyboard
+    /// capitalizes by itself, so only ``KeyModifiers/shift`` adds Shift to a
+    /// letter. A character that no key types does nothing.
+    ///
+    /// With no modifiers this is ``text(_:)``, which types the character
+    /// exactly, case included, even if no key types it. A character that is
+    /// not text throws ``InputMessageError/unsupportedText``, as it does
+    /// there: Return, Tab, Escape, Delete and the arrows are keys for
+    /// ``press(_:modifiers:)``.
+    public static func press(keyFor character: Character,
+                             modifiers: KeyModifiers = []) throws(InputMessageError) -> [InputMessage] {
+        try holding(KeyCodes.keysForModifiers.filter { modifiers.contains($0.modifier) },
+                    during: text(String(character)))
+    }
+
+    /// `messages` with the modifier keys `keys` pressed before them, in
+    /// order, and released after them in the reverse order. Each modifier
+    /// key's message carries the modifiers held once it takes effect.
+    private static func holding(_ keys: [(modifier: KeyModifiers, usage: Int)],
+                                during messages: [InputMessage]) throws(InputMessageError) -> [InputMessage] {
+        var held: KeyModifiers = []
+        var pressed: [InputMessage] = [], released: [InputMessage] = []
+        for (modifier, usage) in keys {
+            released.append(try key(usage, pressed: false, modifiers: held))
+            held.formUnion(modifier)
+            pressed.append(try key(usage, pressed: true, modifiers: held))
         }
-        return messages
+        return pressed + messages + released.reversed()
     }
 }
 
@@ -108,9 +140,9 @@ enum KeyCodes {
         0xE4: .control, 0xE5: .shift, 0xE6: .option, 0xE7: .command,
     ]
 
-    /// The key ``InputMessage/press(_:modifiers:)`` holds for each
-    /// modifier, by HID usage, in the order they go down: the left-hand
-    /// Control, Option, Shift and Command, in the order macOS lists them.
+    /// The key a press holds for each modifier, by HID usage, in the order
+    /// they go down: the left-hand Control, Option, Shift and Command, in
+    /// the order macOS lists them.
     static let keysForModifiers: [(modifier: KeyModifiers, usage: Int)] = [
         (.control, 0xE0), (.option, 0xE2), (.shift, 0xE1), (.command, 0xE3),
     ]
