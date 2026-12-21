@@ -66,6 +66,7 @@ struct PairingClientTests {
                                                clientCertificate: identity.certificate))
         #expect(paired.hostID == UUID(uuidString: "02468ace-1357-4bdf-bdef-0123456789ab"))
         #expect(paired.name == "Studio Mac")
+        #expect(paired.address == HostAddress(host: "127.0.0.1", port: host.httpPort, lastIPv4: "127.0.0.1"))
         #expect(await host.history() == [.held, .trusted(identity.certificate)])
         // Once paired, it asks the Mac over TLS what the Mac tells a device
         // it trusts.
@@ -115,7 +116,9 @@ struct PairingClientTests {
     @Test(.timeLimit(.minutes(1))) func sendsEveryStepToTheAddressThatFirstAnswered() async throws {
         let host = try await SyntheticHost()
         defer { host.stop() }
-        _ = try await run(host, as: try DeviceIdentity.generate(), answer: "1234", address: "localhost").get()
+        let paired = try await run(host, as: try DeviceIdentity.generate(), answer: "1234", address: "localhost").get()
+        // It keeps the name as given, and the address that answered.
+        #expect(paired.address == HostAddress(host: "localhost", port: host.httpPort, lastIPv4: "127.0.0.1"))
         let http = "127.0.0.1:\(host.httpPort)", https = "127.0.0.1:\(host.httpsPort)"
         #expect(await host.hostHeaders() == ["localhost:\(host.httpPort)", http, http, http, http, https, https])
     }

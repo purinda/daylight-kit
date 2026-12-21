@@ -14,11 +14,14 @@ public struct PairedHost: Sendable, Hashable, Codable {
     /// The Mac's name, as the Mac gave it over the pinned connection. Its
     /// owner chooses it, so it is for display.
     public let name: String
+    /// Where this device last reached the Mac.
+    public let address: HostAddress
 
-    public init(certificate: Data, pairID: Data, hostID: UUID, name: String) {
+    public init(certificate: Data, pairID: Data, hostID: UUID, name: String, address: HostAddress) {
         self.certificate = certificate
         self.pairID = pairID
         self.hostID = hostID
         self.name = name
+        self.address = address
     }
 }

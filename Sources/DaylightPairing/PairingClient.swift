@@ -87,7 +87,8 @@ public struct PairingClient: Sendable {
             return PairedHost(certificate: certificate,
                               pairID: PairID.derive(hostCertificate: certificate,
                                                     clientCertificate: identity.certificate),
-                              hostID: confirmed.id, name: DiscoveredHost.displayName(confirmed.name) ?? host)
+                              hostID: confirmed.id, name: DiscoveredHost.displayName(confirmed.name) ?? host,
+                              address: HostAddress(host: host, port: port, lastIPv4: run.address.ipv4))
         } catch {
             await run.withdraw()
             throw error
@@ -127,14 +128,18 @@ private struct Address: Sendable {
     let host: NWEndpoint.Host
     /// The Host header's host part.
     let header: String
+    /// The IPv4 address that answered, in dotted decimal, if one did.
+    let ipv4: String?
 
     init(reached: NWEndpoint?, fallback: String) {
         if case .hostPort(let host, _)? = reached, case .ipv4(let address) = host {
             self.host = .ipv4(address)
-            header = address.rawValue.map(String.init).joined(separator: ".")
+            header = HostAddress.dotted(address.rawValue)
+            ipv4 = header
         } else {
             host = NWEndpoint.Host(fallback)
             header = fallback
+            ipv4 = nil
         }
     }
 
