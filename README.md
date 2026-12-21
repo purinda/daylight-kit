@@ -18,7 +18,7 @@ decision before the first release.
 | `DaylightWire` | Ready | Big-endian readers and writers for fixed-layout messages. |
 | `DaylightIdentity` | Ready | The device's RSA-2048 key and self-signed certificate, the pair ID, and RSA-PSS signatures bound to a pair, sender and purpose. |
 | `DaylightAccount` | Partly ready | The host directory, signed wake requests, and checking and ending the account session. Native Sign in with Apple and account deletion wait for their coordinator routes. |
-| `DaylightPairing` | Planned | Bonjour search and the PIN pairing exchange with a Daylight host. |
+| `DaylightPairing` | Partly ready | Bonjour search for Daylight hosts on the local network. The PIN pairing exchange with a host is next. |
 | `DaylightDirect` | Planned | Rendezvous, signed claims, QUIC with pinned TLS 1.3, control protocol. |
 | `DaylightMedia` | Planned | Video and audio receive, repair and decode. |
 | `DaylightInput` | Planned | Pointer, keyboard and text input payloads. |
@@ -34,6 +34,8 @@ Record every file adapted from elsewhere here, for the licence review.
 |---|---|---|
 | `DaylightAccount/Coordinator.swift`, `DirectoryClient.swift`, `AccountSessionClient.swift` | The Daylight Mac app's `AccountDiscovery.swift`, `ConnectionRequests.swift` and `AppleAccountAPI.swift` | Nerdstorm's own code with a single author and no third-party code. The Mac repository is published under GPL-3.0. |
 | `DaylightAccount/WakeRequest.swift` | The Daylight Mac app's `DirectWake.swift` | As above. |
+| `DaylightPairing/DiscoveredHost.swift`, `HostSearch.swift` | The Daylight Mac app's `ComputerDiscovery.swift`, and the host's `HostDiscovery.swift` for what a host publishes | As above. Host name checks, the display name, and one entry per Mac across interfaces. |
+| `DaylightPairing/BonjourBrowser.swift` | The Daylight Mac app's `Bonjour.swift` | As above. The DNS-SD resolve and its callback context. Browsing uses `NWBrowser` instead. |
 
 Everything else was written for the kit.
 
