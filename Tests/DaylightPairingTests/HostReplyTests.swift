@@ -19,6 +19,24 @@ struct HostReplyTests {
 
         """.utf8)
 
+    /// The `/serverinfo` fixture from the Daylight host's tests for a device
+    /// it trusts.
+    static let pairedServerInfo = """
+        <root status_code="200">
+          <hostname>Büro &amp; &lt;Lab&gt;</hostname>
+          <uniqueid>02468ace-1357-4bdf-bdef-0123456789ab</uniqueid>
+          <LocalIP>127.0.0.1</LocalIP>
+          <HttpsPort>47984</HttpsPort>
+          <PairStatus>1</PairStatus>
+          <DaylightHostVersion>1</DaylightHostVersion>
+          <appversion>7.1.431.-1</appversion>
+          <ServerCodecModeSupport>1</ServerCodecModeSupport>
+          <currentgame>1</currentgame>
+          <state>SUNSHINE_SERVER_BUSY</state>
+        </root>
+
+        """
+
     private func reply(_ text: String) throws(ExchangeError) -> HostReply { try HostReply(Data(text.utf8)) }
 
     /// A `/serverinfo` reply that a test breaks in one way.
@@ -54,6 +72,53 @@ struct HostReplyTests {
                        "02468ace-1357-4bdf-bdef-0123456789ab&#0;", nil]
         for bad in refused {
             #expect(throws: ExchangeError.invalidReply) { try ServerInfo(reply(serverInfo(id: bad))) }
+        }
+    }
+
+    /// The paired fixture with `old` replaced by `new`.
+    private func pairedInfo(replacing old: String, with new: String) throws(ExchangeError) -> PairedServerInfo {
+        #expect(Self.pairedServerInfo.contains(old), "the fixture has no \(old)")
+        return try PairedServerInfo(reply(Self.pairedServerInfo.replacingOccurrences(of: old, with: new)))
+    }
+
+    @Test func readsWhatAMacTellsADeviceItTrusts() throws {
+        let info = try PairedServerInfo(reply(Self.pairedServerInfo))
+        #expect(info.name == "Büro & <Lab>")
+        #expect(info.id == UUID(uuidString: "02468ace-1357-4bdf-bdef-0123456789ab"))
+        #expect(info.httpsPort == 47984)
+        #expect(info.localAddress == Data([127, 0, 0, 1]))
+        // The anonymous reply never says the host trusts the device.
+        #expect(throws: ExchangeError.invalidReply) { try PairedServerInfo(HostReply(Self.serverInfo)) }
+    }
+
+    @Test func refusesAReplyThatDoesNotSayTheMacTrustsThisDevice() {
+        let changes = [
+            ("<PairStatus>1</PairStatus>", "<PairStatus>0</PairStatus>"),
+            ("<PairStatus>1</PairStatus>", "<PairStatus>01</PairStatus>"),
+            ("<PairStatus>1</PairStatus>", ""),
+            ("<DaylightHostVersion>1</DaylightHostVersion>", "<DaylightHostVersion>2</DaylightHostVersion>"),
+            ("<DaylightHostVersion>1</DaylightHostVersion>", ""),
+            ("<LocalIP>127.0.0.1</LocalIP>", ""),
+            // What the anonymous reply needs, it needs too.
+            (#"status_code="200""#, #"status_code="401""#),
+            ("<uniqueid>02468ace-1357-4bdf-bdef-0123456789ab</uniqueid>", ""),
+            ("<HttpsPort>47984</HttpsPort>", "<HttpsPort>0</HttpsPort>"),
+        ]
+        for (old, new) in changes {
+            #expect(throws: ExchangeError.invalidReply, "\(old) to \(new)") { try pairedInfo(replacing: old, with: new) }
+        }
+    }
+
+    @Test func readsTheMacsAddressOnlyAsTheHostWritesIt() throws {
+        func address(_ text: String) throws(ExchangeError) -> Data {
+            try pairedInfo(replacing: "<LocalIP>127.0.0.1</LocalIP>", with: "<LocalIP>\(text)</LocalIP>").localAddress
+        }
+        #expect(try address("192.168.31.7") == Data([192, 168, 31, 7]))
+        #expect(try address("0.10.100.255") == Data([0, 10, 100, 255]))
+        for text in ["", "localhost", "::1", "127.0.0", "127.0.0.1.1", "127..0.1", "127.0.0.", "127.0.0.256",
+                     "127.0.0.01", "127.0.0.0001", "127.0.0.-1", "127.0.0.+1", " 127.0.0.1", "127.0.0.1 ",
+                     "0x7f.0.0.1", "127.1", "１２７.0.0.1"] {
+            #expect(throws: ExchangeError.invalidReply, "\(text)") { try address(text) }
         }
     }
 

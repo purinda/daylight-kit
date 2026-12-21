@@ -74,6 +74,49 @@ struct ServerInfo: Equatable {
     }
 }
 
+/// What a host's `/serverinfo` says over TLS to a device it trusts. Read
+/// over a connection pinned to the Mac's certificate, all of it comes
+/// from the Mac.
+struct PairedServerInfo: Equatable {
+    /// The Mac's name.
+    let name: String
+    /// The host's ID, as its anonymous `/serverinfo` gives it.
+    let id: UUID
+    /// The port of the host's TLS listener.
+    let httpsPort: UInt16
+    /// The one IPv4 address the host serves on, in network byte order.
+    let localAddress: Data
+
+    /// Refuses anything ``ServerInfo`` refuses, and a reply that does not
+    /// say the host trusts this device (`PairStatus` 1), that is not from
+    /// the version of the Daylight host this kit speaks
+    /// (`DaylightHostVersion` 1), or whose `LocalIP` is not an IPv4 address
+    /// as the host writes one.
+    init(_ reply: HostReply) throws(ExchangeError) {
+        let info = try ServerInfo(reply)
+        guard reply.field("PairStatus") == "1", reply.field("DaylightHostVersion") == "1",
+              let address = reply.field("LocalIP").flatMap(Self.ipv4) else { throw .invalidReply }
+        name = info.name
+        id = info.id
+        httpsPort = info.httpsPort
+        localAddress = address
+    }
+
+    /// Four decimal numbers from 0 to 255 without leading zeros, separated
+    /// by dots: how the host writes its address.
+    private static func ipv4(_ text: String) -> Data? {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var address = Data()
+        for part in parts {
+            guard part.utf8.allSatisfy({ (0x30...0x39).contains($0) }), part == "0" || part.first != "0",
+                  let byte = UInt8(part) else { return nil }
+            address.append(byte)
+        }
+        return address
+    }
+}
+
 private final class FlatReader: NSObject, XMLParserDelegate {
     private(set) var status: String?
     private(set) var elements: [String: [String]] = [:]
