@@ -17,7 +17,7 @@ decision before the first release.
 |---|---|---|
 | `DaylightWire` | Ready | Big-endian readers and writers for fixed-layout messages. |
 | `DaylightIdentity` | Ready | The device's RSA-2048 key and self-signed certificate, the pair ID, and RSA-PSS signatures bound to a pair, sender and purpose. |
-| `DaylightAccount` | Planned | Native Sign in with Apple exchange, the host directory, signed wake requests, account deletion. |
+| `DaylightAccount` | Partly ready | The host directory, signed wake requests, and checking and ending the account session. Native Sign in with Apple and account deletion wait for their coordinator routes. |
 | `DaylightPairing` | Planned | Bonjour search and the PIN pairing exchange with a Daylight host. |
 | `DaylightDirect` | Planned | Rendezvous, signed claims, QUIC with pinned TLS 1.3, control protocol. |
 | `DaylightMedia` | Planned | Video and audio receive, repair and decode. |
@@ -25,6 +25,17 @@ decision before the first release.
 | `DaylightSharing` | Planned | Clipboard and files on the connection's extra stream. |
 
 The plan and the decisions behind it are in `daylight-ios/docs/design.md`.
+
+## Provenance
+
+Record every file adapted from elsewhere here, for the licence review.
+
+| Kit file | Adapted from | Note |
+|---|---|---|
+| `DaylightAccount/Coordinator.swift`, `DirectoryClient.swift`, `AccountSessionClient.swift` | The Daylight Mac app's `AccountDiscovery.swift`, `ConnectionRequests.swift` and `AppleAccountAPI.swift` | Nerdstorm's own code with a single author and no third-party code. The Mac repository is published under GPL-3.0. |
+| `DaylightAccount/WakeRequest.swift` | The Daylight Mac app's `DirectWake.swift` | As above. |
+
+Everything else was written for the kit.
 
 ## Requirements
 

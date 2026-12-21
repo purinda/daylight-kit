@@ -10,11 +10,14 @@ let package = Package(
     products: [
         .library(name: "DaylightWire", targets: ["DaylightWire"]),
         .library(name: "DaylightIdentity", targets: ["DaylightIdentity"]),
+        .library(name: "DaylightAccount", targets: ["DaylightAccount"]),
     ],
     targets: [
         .target(name: "DaylightWire"),
-        .target(name: "DaylightIdentity", dependencies: ["DaylightWire"]),
+        .target(name: "DaylightIdentity"),
+        .target(name: "DaylightAccount", dependencies: ["DaylightIdentity", "DaylightWire"]),
         .testTarget(name: "DaylightWireTests", dependencies: ["DaylightWire"]),
         .testTarget(name: "DaylightIdentityTests", dependencies: ["DaylightIdentity"]),
+        .testTarget(name: "DaylightAccountTests", dependencies: ["DaylightAccount", "DaylightIdentity"]),
     ]
 )
