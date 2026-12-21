@@ -33,8 +33,9 @@ struct WakeAnswer: Equatable, Sendable {
     let port: UInt16
 
     /// Accepts `wire` only if it answers `request` and the host that
-    /// `verifier`, the client's, checks signed it. The signature is checked
-    /// last, as it costs the most.
+    /// `verifier`, the client's, checks signed it. The signature covers the
+    /// pair and that the host signed, and is checked last, as it costs the
+    /// most.
     init(wire: Data, to request: WakeRequest, verifier: PeerVerifier) throws(Failure) {
         var reader = ByteReader(wire)
         let body: Data, signature: Data, host: Data, nonce: Data
@@ -54,7 +55,6 @@ struct WakeAnswer: Equatable, Sendable {
         guard host == withUnsafeBytes(of: request.host.uuid, { Data($0) }), nonce == request.nonce else {
             throw .otherRequest
         }
-        guard verifier.role == .client, verifier.pairID == request.pairID else { throw .untrusted }
         do { try verifier.verify(body, signature: signature, for: .answer) } catch { throw .untrusted }
     }
 }
