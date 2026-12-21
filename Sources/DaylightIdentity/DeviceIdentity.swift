@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -15,8 +16,9 @@ public enum IdentityError: Error, Equatable, Sendable {
 }
 
 /// This device's pairing identity: an RSA-2048 key and a self-signed
-/// certificate for it. The Mac pins the certificate during local pairing,
-/// and the key later signs wake requests and rendezvous claims.
+/// certificate for it. The Mac pins the certificate during local pairing.
+/// The key proves this device holds it, in pairing and over TLS, and signs
+/// wake requests and rendezvous claims.
 ///
 /// Creating one touches no Keychain. Storing it is the app's job, in a
 /// non-synchronising item readable only after first unlock.
@@ -32,7 +34,7 @@ public struct DeviceIdentity: Sendable {
 
     /// Makes a new key and a certificate valid for twenty years from `now`.
     /// The common name is informational: the Mac identifies a device by its
-    /// whole certificate and shows the name sent with the pairing request.
+    /// whole certificate, and shows it as ``nameOnMac``.
     public static func generate(commonName: String = "Daylight Client", now: Date = Date()) throws(IdentityError) -> Self {
         let attributes: [CFString: Any] = [
             kSecAttrKeyType: kSecAttrKeyTypeRSA,
@@ -113,4 +115,47 @@ public struct DeviceIdentity: Sendable {
     private static let rsaEncryption: [UInt64] = [1, 2, 840, 113_549, 1, 1, 1]
     private static let sha256WithRSA: [UInt64] = [1, 2, 840, 113_549, 1, 1, 11]
     private static let commonName: [UInt64] = [2, 5, 4, 3]
+}
+
+extension DeviceIdentity {
+    /// How the Mac labels this device while it asks its owner to allow
+    /// pairing, such as "Device 1A2B3C4D". A pairing request carries no name
+    /// the Mac can trust, so it derives the label from the certificate. Show
+    /// it while the Mac's owner decides, so they can tell this device's
+    /// request from any other.
+    public var nameOnMac: String { Self.nameOnMac(certificate: certificate) }
+
+    /// "Device" and the first four bytes of the certificate's SHA-256 digest
+    /// in uppercase hexadecimal, as the Daylight host computes it.
+    static func nameOnMac(certificate: Data) -> String {
+        "Device " + SHA256.hash(data: certificate).prefix(4).map { String(format: "%02X", $0) }.joined()
+    }
+
+    /// Signs the secret this device reveals to finish local pairing, with
+    /// RSA PKCS #1 v1.5 and SHA-256 as the Mac checks it. The secret is
+    /// exactly 16 bytes, and the key signs nothing else this way.
+    package func pairingSignature(secret: Data) throws(IdentityError) -> Data {
+        guard secret.count == 16 else { throw .payload }
+        guard let signature = SecKeyCreateSignature(privateKey.value, .rsaSignatureMessagePKCS1v15SHA256,
+                                                    secret as CFData, nil) as Data?,
+              signature.count == 256 else { throw .key }
+        return signature
+    }
+
+    /// The key and its certificate as one `SecIdentity`, for TLS connections
+    /// on which this device presents its certificate.
+    package func tlsIdentity() throws(IdentityError) -> SecIdentity {
+        try Self.tlsIdentity(privateKey: privateKey.value, certificate: certificate)
+    }
+
+    /// Joins a key to its certificate, refusing a key the certificate does
+    /// not hold.
+    static func tlsIdentity(privateKey: SecKey, certificate: Data) throws(IdentityError) -> SecIdentity {
+        guard try publicKeyBytes(of: privateKey) == publicKeyBytes(certificate: certificate) else {
+            throw .certificate
+        }
+        guard let parsed = SecCertificateCreateWithData(nil, certificate as CFData),
+              let identity = SecIdentityCreate(nil, parsed, privateKey) else { throw .key }
+        return identity
+    }
 }
