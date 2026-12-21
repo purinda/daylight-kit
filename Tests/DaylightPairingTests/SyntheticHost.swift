@@ -98,7 +98,9 @@ final class SyntheticHost: @unchecked Sendable {
     private var events: [Event] = []
     private var paths: [String] = []
     private var authorities: [String] = []
-    private var waiters: [(Event, CheckedContinuation<Void, Never>)] = []
+    private var waiters: [(id: UUID, event: Event, continuation: CheckedContinuation<Void, any Error>)] = []
+    /// The waits whose task was cancelled before they reached `waiters`.
+    private var cancelledWaits: Set<UUID> = []
     /// The certificates of the devices this host trusts.
     private var trusted: Set<Data>
     /// Every client certificate that reached the TLS listener, in order.
@@ -169,12 +171,28 @@ final class SyntheticHost: @unchecked Sendable {
         }
     }
 
-    /// Returns once `event` has happened.
-    func wait(for event: Event) async {
-        await withCheckedContinuation { continuation in
+    /// Returns once `event` has happened. Throws `CancellationError` if the
+    /// waiting task is cancelled first, so a test whose event never comes
+    /// fails at its time limit instead of holding up the whole run.
+    func wait(for event: Event) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                queue.async { [self] in
+                    if events.contains(event) { return continuation.resume() }
+                    guard cancelledWaits.remove(id) == nil else {
+                        return continuation.resume(throwing: CancellationError())
+                    }
+                    waiters.append((id, event, continuation))
+                }
+            }
+        } onCancel: {
             queue.async { [self] in
-                if events.contains(event) { return continuation.resume() }
-                waiters.append((event, continuation))
+                guard let index = waiters.firstIndex(where: { $0.id == id }) else {
+                    cancelledWaits.insert(id)
+                    return
+                }
+                waiters.remove(at: index).continuation.resume(throwing: CancellationError())
             }
         }
     }
@@ -353,8 +371,8 @@ final class SyntheticHost: @unchecked Sendable {
     private func record(_ event: Event) {
         events.append(event)
         waiters.removeAll { waiter in
-            guard waiter.0 == event else { return false }
-            waiter.1.resume()
+            guard waiter.event == event else { return false }
+            waiter.continuation.resume()
             return true
         }
     }

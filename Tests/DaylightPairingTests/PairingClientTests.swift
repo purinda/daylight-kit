@@ -43,14 +43,15 @@ struct PairingClientTests {
     /// for nil, once the request waits there.
     private func run(_ host: SyntheticHost, as identity: DeviceIdentity, answer pin: String?,
                      address: String = "127.0.0.1",
-                     accepting: (@Sendable (AnsweringHost) -> Bool)? = nil) async -> Result<PairedHost, PairingError> {
+                     accepting: (@Sendable (AnsweringHost) -> Bool)? = nil)
+        async throws -> Result<PairedHost, PairingError> {
         let client = client(identity, accepting: accepting)
         let pairing = Task {
             await outcome { () async throws(PairingError) in
                 try await client.pair(with: host.hostID, host: address, port: host.httpPort, pin: Self.pin)
             }
         }
-        await host.wait(for: .held)
+        try await host.wait(for: .held)
         host.decide(pin: pin)
         return await pairing.value
     }
@@ -111,7 +112,7 @@ struct PairingClientTests {
         defer { host.stop() }
         let identity = try DeviceIdentity.generate()
         // No pairing comes back, so this device has nothing to save.
-        #expect(await run(host, as: identity, answer: "1234") == .failure(.unverified))
+        #expect(try await run(host, as: identity, answer: "1234") == .failure(.unverified))
         // The Mac keeps the pairing: withdrawing only cancels a waiting
         // request.
         #expect(await host.history() == [.held, .trusted(identity.certificate)])
@@ -123,7 +124,7 @@ struct PairingClientTests {
         let host = try await SyntheticHost(fault: .raw(.pairedServerInfo, Data()))
         defer { host.stop() }
         let identity = try DeviceIdentity.generate()
-        #expect(await run(host, as: identity, answer: "1234") == .failure(.unreachable))
+        #expect(try await run(host, as: identity, answer: "1234") == .failure(.unreachable))
         #expect(await host.history() == [.held, .trusted(identity.certificate)])
         #expect(await host.requests().suffix(2) == ["/serverinfo", "/unpair"])
     }
@@ -165,7 +166,7 @@ struct PairingClientTests {
                 try await client.pair(with: host.hostID, at: found, pin: Self.pin)
             }
         }
-        await host.wait(for: .held)
+        try await host.wait(for: .held)
         host.decide(pin: "1234")
         let paired = try await pairing.value.get()
         #expect(paired.hostID == host.hostID)
@@ -207,7 +208,7 @@ struct PairingClientTests {
     @Test(.timeLimit(.minutes(1))) func reportsADeclineOnTheMac() async throws {
         let host = try await SyntheticHost()
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: nil) == .failure(.declined))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: nil) == .failure(.declined))
         #expect(await host.history() == [.held])
         #expect(await host.requests() == ["/serverinfo", "/pair", "/unpair"])
     }
@@ -215,7 +216,7 @@ struct PairingClientTests {
     @Test(.timeLimit(.minutes(1))) func reportsTheMacEndingTheExchangeAfterApproval() async throws {
         let host = try await SyntheticHost(fault: .body(.proof, reply("", paired: 0)))
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.declined))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.declined))
     }
 
     @Test(.timeLimit(.minutes(1))) func expiresWhenNobodyAnswersOnTheMacInTime() async throws {
@@ -233,14 +234,14 @@ struct PairingClientTests {
     @Test(.timeLimit(.minutes(1))) func expiresWhenTheMacsDeadlinePasses() async throws {
         let host = try await SyntheticHost(fault: .body(.challenge, #"<root status_code="408"/>"#))
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.expired))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.expired))
         #expect(await host.history() == [.held, .unpaired])
     }
 
     @Test(.timeLimit(.minutes(1))) func reportsAPINMistypedOnTheMacAndWithdraws() async throws {
         let host = try await SyntheticHost()
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: "4321") == .failure(.wrongPIN))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "4321") == .failure(.wrongPIN))
         // This device stops before it reveals its own secret.
         #expect(await host.requests() == ["/serverinfo", "/pair", "/pair", "/pair", "/unpair"])
         #expect(await host.history() == [.held, .unpaired])
@@ -250,7 +251,7 @@ struct PairingClientTests {
     @Test(.timeLimit(.minutes(1))) func reportsAMacBusyWithAnotherDevice() async throws {
         let host = try await SyntheticHost(fault: .body(.certificate, #"<root status_code="409"/>"#))
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.busy))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.busy))
         #expect(await host.history() == [.held, .unpaired])
     }
 
@@ -261,14 +262,14 @@ struct PairingClientTests {
     func reportsAMacThatStopsAnsweringMidExchange(_ fault: SyntheticHost.Fault) async throws {
         let host = try await SyntheticHost(fault: fault)
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unreachable))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unreachable))
         #expect(await host.history() == [.held, .unpaired])
     }
 
     @Test(.timeLimit(.minutes(1))) func refusesASecretNotSignedByTheMacsCertificate() async throws {
         let host = try await SyntheticHost(fault: .secretSignedByAnotherKey)
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unverified))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unverified))
         // This device stops before it reveals its own secret.
         #expect(await host.requests() == ["/serverinfo", "/pair", "/pair", "/pair", "/unpair"])
         #expect(await host.history() == [.held, .unpaired])
@@ -279,7 +280,7 @@ struct PairingClientTests {
         // as long as its key.
         let host = try await SyntheticHost(fault: .signatureWithoutLeadingZero)
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unverified))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unverified))
         #expect(await host.requests() == ["/serverinfo", "/pair", "/pair", "/pair", "/unpair"])
         #expect(await host.history() == [.held, .unpaired])
     }
@@ -287,7 +288,7 @@ struct PairingClientTests {
     @Test(.timeLimit(.minutes(1))) func refusesATLSListenerWithAnotherCertificate() async throws {
         let host = try await SyntheticHost(fault: .anotherTLSCertificate)
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unverified))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unverified))
         // The host never saw the TLS request, so it never trusted this device.
         #expect(await host.history() == [.held, .unpaired])
     }
@@ -308,7 +309,7 @@ struct PairingClientTests {
     func refusesRepliesThatBreakTheProtocol(_ fault: SyntheticHost.Fault) async throws {
         let host = try await SyntheticHost(fault: fault)
         defer { host.stop() }
-        #expect(await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unverified))
+        #expect(try await run(host, as: try DeviceIdentity.generate(), answer: "1234") == .failure(.unverified))
         #expect(await host.requests().last == "/unpair")
         #expect(await host.isIdle())
     }
@@ -370,7 +371,7 @@ struct PairingClientTests {
                 try await client.pair(with: host.hostID, host: "127.0.0.1", port: host.httpPort, pin: Self.pin)
             }
         }
-        await host.wait(for: .held)
+        try await host.wait(for: .held)
         pairing.cancel()
         #expect(await pairing.value == .failure(.cancelled))
         await expectWithdrawn(host)

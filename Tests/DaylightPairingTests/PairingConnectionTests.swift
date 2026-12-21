@@ -95,7 +95,7 @@ struct PairingConnectionTests {
         await #expect(throws: ExchangeError.timedOut) {
             try await get("/pair", query, port: host.httpPort, timeout: .seconds(2))
         }
-        await host.wait(for: .withdrawn)
+        try await host.wait(for: .withdrawn)
         #expect(await host.history() == [.held, .withdrawn])
     }
 
@@ -104,11 +104,11 @@ struct PairingConnectionTests {
         defer { host.stop() }
         let query = try initialRequest()
         let request = Task { try await get("/pair", query, port: host.httpPort) }
-        await host.wait(for: .held)
+        try await host.wait(for: .held)
         request.cancel()
         let result = await request.result
         #expect(throws: ExchangeError.cancelled) { try result.get() }
-        await host.wait(for: .withdrawn)
+        try await host.wait(for: .withdrawn)
     }
 
     @Test(.timeLimit(.minutes(1))) func keepsAHeldRequestOpenUntilTheHostAnswers() async throws {
@@ -116,7 +116,7 @@ struct PairingConnectionTests {
         defer { host.stop() }
         let query = try initialRequest()
         async let reply = get("/pair", query, port: host.httpPort)
-        await host.wait(for: .held)
+        try await host.wait(for: .held)
         // A request that ended the connection's write side would be
         // withdrawn by now, before another request's round trip ends.
         _ = try await get("/serverinfo", port: host.httpPort)
