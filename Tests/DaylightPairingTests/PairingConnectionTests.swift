@@ -40,7 +40,8 @@ struct PairingConnectionTests {
     @Test(.timeLimit(.minutes(1))) func refusesRepliesLongerThanTheLimit() async throws {
         // Valid apart from its size: only the limit can refuse it.
         let padding = String(repeating: " ", count: 1024)
-        let body = "<root status_code=\"200\"><hostname>Mac</hostname><HttpsPort>1</HttpsPort>\(padding)</root>"
+        let body = "<root status_code=\"200\"><hostname>Mac</hostname>"
+            + "<uniqueid>02468ace-1357-4bdf-bdef-0123456789ab</uniqueid><HttpsPort>1</HttpsPort>\(padding)</root>"
         let host = try await SyntheticHost(fault: .body(.serverInfo, body))
         defer { host.stop() }
         let length = SyntheticHost.response("200 OK", body).count
@@ -52,7 +53,8 @@ struct PairingConnectionTests {
 
     @Test(.timeLimit(.minutes(1))) func refusesRepliesLargerThanTheDefaultLimit() async throws {
         let padding = String(repeating: " ", count: HTTPExchange.limit)
-        let body = "<root status_code=\"200\"><hostname>Mac</hostname><HttpsPort>1</HttpsPort>\(padding)</root>"
+        let body = "<root status_code=\"200\"><hostname>Mac</hostname>"
+            + "<uniqueid>02468ace-1357-4bdf-bdef-0123456789ab</uniqueid><HttpsPort>1</HttpsPort>\(padding)</root>"
         let host = try await SyntheticHost(fault: .body(.serverInfo, body))
         defer { host.stop() }
         await #expect(throws: ExchangeError.invalidReply) { try await get("/serverinfo", port: host.httpPort) }

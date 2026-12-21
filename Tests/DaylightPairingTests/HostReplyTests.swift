@@ -21,20 +21,39 @@ struct HostReplyTests {
 
     private func reply(_ text: String) throws(ExchangeError) -> HostReply { try HostReply(Data(text.utf8)) }
 
+    /// A `/serverinfo` reply that a test breaks in one way.
+    private func serverInfo(id: String? = "02468ace-1357-4bdf-bdef-0123456789ab", port: String? = "47984",
+                            status: String = "200") -> String {
+        "<root status_code=\"\(status)\"><hostname>Mac</hostname>" + (id.map { "<uniqueid>\($0)</uniqueid>" } ?? "")
+            + (port.map { "<HttpsPort>\($0)</HttpsPort>" } ?? "") + "</root>"
+    }
+
     @Test func readsTheHostsServerInfo() throws {
         let info = try ServerInfo(HostReply(Self.serverInfo))
         #expect(info.name == "Büro & <Lab>")
+        #expect(info.id == UUID(uuidString: "02468ace-1357-4bdf-bdef-0123456789ab"))
         #expect(info.httpsPort == 47984)
     }
 
     @Test func refusesServerInfoWithoutAUsablePort() throws {
-        for port in ["0", "65536", "+1", "", "4798x", "047984"] {
-            let text = "<root status_code=\"200\"><hostname>Mac</hostname><HttpsPort>\(port)</HttpsPort></root>"
-            #expect(throws: ExchangeError.invalidReply) { try ServerInfo(reply(text)) }
+        #expect(try ServerInfo(reply(serverInfo())).httpsPort == 47984)
+        for port in ["0", "65536", "+1", "", "4798x", "047984", nil] {
+            #expect(throws: ExchangeError.invalidReply) { try ServerInfo(reply(serverInfo(port: port))) }
         }
         #expect(throws: ExchangeError.invalidReply) { try ServerInfo(reply(#"<root status_code="200"/>"#)) }
-        #expect(throws: ExchangeError.invalidReply) {
-            try ServerInfo(reply(#"<root status_code="401"><hostname>Mac</hostname><HttpsPort>1</HttpsPort></root>"#))
+        #expect(throws: ExchangeError.invalidReply) { try ServerInfo(reply(serverInfo(status: "401"))) }
+    }
+
+    @Test func readsTheHostsIDOnlyAsAUUID() throws {
+        let id = UUID(uuidString: "02468ace-1357-4bdf-bdef-0123456789ab")
+        #expect(try ServerInfo(reply(serverInfo(id: "02468ACE-1357-4BDF-BDEF-0123456789AB"))).id == id)
+        let refused = ["", "Studio", "02468ace13574bdfbdef0123456789ab", "{02468ace-1357-4bdf-bdef-0123456789ab}",
+                       " 02468ace-1357-4bdf-bdef-0123456789ab", "02468ace-1357-4bdf-bdef-0123456789ab ",
+                       "02468ace-1357-4bdf-bdef-0123456789a", "02468ace-1357-4bdf-bdef-0123456789ag",
+                       // Foundation reads a UUID up to a NUL, but no reply can hold one.
+                       "02468ace-1357-4bdf-bdef-0123456789ab&#0;", nil]
+        for bad in refused {
+            #expect(throws: ExchangeError.invalidReply) { try ServerInfo(reply(serverInfo(id: bad))) }
         }
     }
 

@@ -12,6 +12,13 @@ private func reply(_ fields: String, paired: Int = 1) -> String {
     "<root status_code=\"200\"><paired>\(paired)</paired>\(fields)</root>"
 }
 
+/// A `/serverinfo` reply, valid until a test breaks it in one way.
+private func serverInfo(id: String? = "02468ace-1357-4bdf-bdef-0123456789ab", port: String? = "1",
+                        padding: String = "") -> String {
+    "<root status_code=\"200\"><hostname>Mac</hostname>" + (id.map { "<uniqueid>\($0)</uniqueid>" } ?? "")
+        + (port.map { "<HttpsPort>\($0)</HttpsPort>" } ?? "") + padding + "</root>"
+}
+
 /// Whole pairings against the synthetic host on loopback, each ending one
 /// way.
 struct PairingClientTests {
@@ -187,15 +194,19 @@ struct PairingClientTests {
         #expect(result == .failure(.noHost))
     }
 
+    @Test func breaksAServerInfoThatIsOtherwiseValid() throws {
+        #expect(try ServerInfo(HostReply(Data(serverInfo().utf8))).httpsPort == 1)
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [
         SyntheticHost.Fault.body(.serverInfo, #"<root status_code="404"/>"#),
-        .body(.serverInfo, #"<root status_code="200"><hostname>Mac</hostname></root>"#),
-        .body(.serverInfo, #"<root status_code="200"><hostname>Mac</hostname><HttpsPort>0</HttpsPort></root>"#),
-        .body(.serverInfo, #"<root status_code="200"><hostname>Mac</hostname><HttpsPort>65536</HttpsPort></root>"#),
-        .body(.serverInfo, "<root status_code=\"200\"><hostname>Mac</hostname><HttpsPort>1</HttpsPort>"
-            + String(repeating: " ", count: ServerInfo.limit) + "</root>"),
-        .raw(.serverInfo, SyntheticHost.response("404 Not Found", "<root status_code=\"200\"><hostname>Mac</hostname>"
-            + "<HttpsPort>1</HttpsPort></root>")),
+        .body(.serverInfo, serverInfo(port: nil)),
+        .body(.serverInfo, serverInfo(port: "0")),
+        .body(.serverInfo, serverInfo(port: "65536")),
+        .body(.serverInfo, serverInfo(id: nil)),
+        .body(.serverInfo, serverInfo(id: "Studio")),
+        .body(.serverInfo, serverInfo(padding: String(repeating: " ", count: ServerInfo.limit))),
+        .raw(.serverInfo, SyntheticHost.response("404 Not Found", serverInfo())),
         .raw(.serverInfo, Data("SSH-2.0-OpenSSH_9.6\r\n".utf8)),
     ])
     func reportsNoHostWhereSomethingElseAnswers(_ fault: SyntheticHost.Fault) async throws {

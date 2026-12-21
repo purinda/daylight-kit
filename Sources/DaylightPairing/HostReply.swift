@@ -55,16 +55,21 @@ struct ServerInfo: Equatable {
 
     /// The Mac's name. Nothing authenticates it: show it, but never trust it.
     let name: String
+    /// The host's ID, which stays the same across its runs and addresses.
+    /// Nothing authenticates it either: it only tells hosts apart.
+    let id: UUID
     /// The port of the host's TLS listener, which confirms a pairing.
     let httpsPort: UInt16
 
-    /// Refuses a reply without a name, or whose `HttpsPort` is missing,
-    /// zero or not a port number.
+    /// Refuses a reply without a name, whose `uniqueid` is not a UUID, or
+    /// whose `HttpsPort` is missing, zero or not a port number.
     init(_ reply: HostReply) throws(ExchangeError) {
-        guard reply.status == 200, let name = reply.field("hostname"), let port = reply.field("HttpsPort"),
+        guard reply.status == 200, let name = reply.field("hostname"),
+              let uuid = reply.field("uniqueid").flatMap(UUID.init(uuidString:)), let port = reply.field("HttpsPort"),
               (1...5).contains(port.utf8.count), port.utf8.allSatisfy({ (0x30...0x39).contains($0) }),
               let number = UInt16(port), number != 0 else { throw .invalidReply }
         self.name = name
+        self.id = uuid
         httpsPort = number
     }
 }
