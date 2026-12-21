@@ -10,7 +10,7 @@ import Foundation
 /// - 4 bytes: the length of the rest of the message, big-endian.
 /// - 4 bytes: what the message carries, little-endian. The host reads this
 ///   field least significant byte first, unlike every other field.
-/// - The fields, with integers big-endian.
+/// - The fields, with integers big-endian, or the text to type.
 ///
 /// The host's decoder drops a message unless every field is one it
 /// allows, so each way of making one either makes a message the decoder
@@ -29,6 +29,7 @@ public struct InputMessage: Sendable, Hashable {
         case buttonPressed = 0x08
         case buttonReleased = 0x09
         case verticalScroll = 0x0A
+        case text = 0x17
         case horizontalScroll = 0x5500_0001
     }
 
@@ -53,4 +54,7 @@ public enum InputMessageError: Error, Equatable, Sendable {
     case zero
     /// A key the host cannot press on a Mac, by its HID usage.
     case unsupportedKey(Int)
+    /// Text with a character the host does not type. The error leaves the
+    /// character out, as it may be from a password.
+    case unsupportedText
 }
