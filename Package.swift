@@ -17,7 +17,7 @@ let package = Package(
         .target(name: "DaylightWire"),
         .target(name: "DaylightIdentity"),
         .target(name: "DaylightAccount", dependencies: ["DaylightIdentity", "DaylightWire"]),
-        .target(name: "DaylightPairing"),
+        .target(name: "DaylightPairing", dependencies: ["DaylightIdentity"]),
         .testTarget(name: "DaylightWireTests", dependencies: ["DaylightWire"]),
         .testTarget(name: "DaylightIdentityTests", dependencies: ["DaylightIdentity"]),
         .testTarget(name: "DaylightAccountTests", dependencies: ["DaylightAccount", "DaylightIdentity"]),

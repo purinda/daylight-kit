@@ -18,7 +18,7 @@ decision before the first release.
 | `DaylightWire` | Ready | Big-endian readers and writers for fixed-layout messages. |
 | `DaylightIdentity` | Ready | The device's RSA-2048 key and self-signed certificate, the label a Mac shows for it, the pair ID, and RSA-PSS signatures bound to a pair, sender and purpose. For the kit's own modules: the pairing secret's signature and a TLS identity. |
 | `DaylightAccount` | Partly ready | The host directory, signed wake requests, and checking and ending the account session. Native Sign in with Apple and account deletion wait for their coordinator routes. |
-| `DaylightPairing` | Partly ready | Bonjour search for Daylight hosts on the local network. The PIN pairing exchange with a host is next. |
+| `DaylightPairing` | Partly ready | Bonjour search for Daylight hosts on the local network, and PIN pairing with a host, which pins the host's certificate. Finding a Mac paired by address at its remembered address is next. |
 | `DaylightDirect` | Planned | Rendezvous, signed claims, QUIC with pinned TLS 1.3, control protocol. |
 | `DaylightMedia` | Planned | Video and audio receive, repair and decode. |
 | `DaylightInput` | Planned | Pointer, keyboard and text input payloads. |
@@ -45,6 +45,7 @@ Record every file adapted from elsewhere here, for the licence review.
 | `Tests/DaylightPairingTests/HostReplyTests.swift`, the `/serverinfo` fixture only | The Daylight host's `Tests/DaylightHostingTests/Fixtures/anonymous.xml` | As above. |
 | `DaylightPairing/HTTPExchange.swift` | The Daylight host's `ControlListener.swift`, `HostRequestListener.swift` and `HostPairing.swift`, for one request per connection and how a held request is withdrawn | As above. |
 | `Tests/DaylightPairingTests/SyntheticHost.swift` | The Daylight host's `HostPairing.swift`, `HostRuntime.swift` and `ControlListener.swift` | As above. A test host with its own arithmetic, so it shares no code with the client it tests. |
+| `DaylightPairing/PairingClient.swift`, `PairedHost.swift` | The Daylight host's `HostPairing.swift` and the replies in `HostRuntime.swift` | As above. The client side of the exchange was worked out from the host's side and its tests. The Mac app relies on moonlight-common-c for its client side, and none of it was opened. |
 
 Everything else was written for the kit.
 
