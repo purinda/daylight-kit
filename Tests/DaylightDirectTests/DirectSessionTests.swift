@@ -314,7 +314,8 @@ struct DirectSessionTests {
     @Test(.timeLimit(.minutes(1))) func endsWhenTheHostFallsSilent() async throws {
         try await withLink { desk in
             var timing = Self.patient
-            (timing.ping, timing.silence) = (.milliseconds(50), .milliseconds(400))
+            // The launch has to come before the silence, on a busy machine too.
+            (timing.ping, timing.silence) = (.milliseconds(100), .seconds(3))
             let playing = try await play(desk, timing: timing)
             #expect(await desk.peer.next(answering: false) == Message(kind: 0x7F, payload: Data([7])))
             #expect(await playing.ending() == .timedOut)
@@ -325,10 +326,10 @@ struct DirectSessionTests {
     @Test(.timeLimit(.minutes(1))) func lastsWhileTheHostAnswersPings() async throws {
         try await withLink { desk in
             var timing = Self.patient
-            (timing.ping, timing.silence) = (.milliseconds(100), .seconds(2))
+            (timing.ping, timing.silence) = (.milliseconds(100), .seconds(3))
             let playing = try await play(desk, timing: timing)
             // Longer than the silence that would end it.
-            for _ in 0..<25 {
+            for _ in 0..<35 {
                 let ping = try #require(await desk.peer.nextOfAny())
                 #expect(ping.kind == 0x30)
                 desk.peer.send(0x31, ping.payload)
