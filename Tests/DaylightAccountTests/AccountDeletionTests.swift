@@ -60,6 +60,7 @@ extension DeviceAccountTests {
     @Test func aRefusedDeletionLeavesNothingToConfirm() async throws {
         let answers: [(StubCoordinator.Reply, AccountError)] = [
             (.empty(400), .signInRefused), (.empty(403), .differentAppleAccount), (.empty(429), .httpStatus(429)),
+            (.empty(503, headers: ["Daylight-Account": "kept"]), .httpStatus(503)),
             (Self.offline, .transport(.notConnectedToInternet)),
         ]
         let (stub, kept, account) = try signedIn()
@@ -69,7 +70,7 @@ extension DeviceAccountTests {
             await #expect(throws: error) { try await account.deleteAccount(of: kept, confirmedBy: apple()) }
             #expect(try account.session() == kept && !account.hasUnconfirmedDeletion(of: kept))
         }
-        #expect(said(stub.requests) == Array(repeating: "POST delete a1", count: 4))
+        #expect(said(stub.requests) == Array(repeating: "POST delete a1", count: answers.count))
         #expect(keychain.items == before && clock.pauses.isEmpty)
     }
 

@@ -99,6 +99,9 @@ final class CoordinatorTransport: Sendable {
     struct Refusal: Error, Equatable {
         let status: Int
         let retryAfter: Duration?
+        /// The coordinator itself says that a deletion left the account as it
+        /// was. No proxy in front of it adds that.
+        var keptAccount = false
     }
 
     private let session: URLSession
@@ -146,7 +149,8 @@ final class CoordinatorTransport: Sendable {
                 // Only a 401 means this device's session has ended. A 403
                 // concerns the operation.
                 if http.statusCode == 401 { onUnauthorized() }
-                throw Refusal(status: http.statusCode, retryAfter: Self.retryAfter(http))
+                throw Refusal(status: http.statusCode, retryAfter: Self.retryAfter(http),
+                              keptAccount: http.value(forHTTPHeaderField: "Daylight-Account") == "kept")
             }
             let date = Self.date(http)
             guard http.statusCode == 200 || http.statusCode == 202

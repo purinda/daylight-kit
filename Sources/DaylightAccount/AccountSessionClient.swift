@@ -112,10 +112,10 @@ public final class AccountSessionClient: Sendable {
             // Refused by the coordinator before it deletes anything, or by a
             // proxy that didn't pass it on, as when there are too many.
             case 402..<500: return .refused(.httpStatus(refusal.status))
-            // A proxy says 502 or 504 when it loses the coordinator or stops
-            // waiting for it, and the deletion goes on. The coordinator's own
-            // 503 means that the account is still there, but a gateway in
-            // front of it can answer 503 too, and nothing tells them apart.
+            // The coordinator couldn't ask Apple, or its storage failed.
+            case 503 where refusal.keptAccount: return .refused(.httpStatus(503))
+            // A proxy says 502, 503 or 504 when it loses the coordinator or
+            // stops waiting for it, and the deletion goes on.
             default: return .unclear
             }
         } catch AccountError.transport(let code) where Self.neverSent.contains(code) {
