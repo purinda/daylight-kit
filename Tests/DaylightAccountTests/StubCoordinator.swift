@@ -57,6 +57,9 @@ final class StubCoordinator: Sendable {
 
     var requests: [Recorded] { log.withLock { $0 } }
 
+    /// Answers the next requests with `more`, after any replies still left.
+    func reply(with more: [Reply]) { replies.withLock { $0 += more } }
+
     /// Waits up to `timeout` for at least `count` requests.
     func waitForRequests(_ count: Int, timeout: TimeInterval = 5) async -> [Recorded] {
         let deadline = Date().addingTimeInterval(timeout)
