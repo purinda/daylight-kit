@@ -15,25 +15,25 @@ public final class DeviceAccount: Sendable {
     /// clock.
     static let longestSession: TimeInterval = 31 * 24 * 60 * 60
 
-    private let origin: CoordinatorOrigin
-    private let client: AccountSessionClient
-    private let vault: SessionVault
-    private let now: @Sendable () -> Date
+    let origin: CoordinatorOrigin
+    let client: AccountSessionClient
+    let vault: SessionVault
+    let clock: DeviceClock
 
     /// The account at `origin`. Its session is kept in this device's
     /// Keychain under `service`, a name of the app's own.
     public convenience init(origin: CoordinatorOrigin, service: String) {
         self.init(origin: origin, client: AccountSessionClient(origin: origin),
-                  vault: SessionVault(origin: origin, service: service), now: { Date() })
+                  vault: SessionVault(origin: origin, service: service), clock: DeviceClock())
     }
 
     /// Tests supply a stand-in coordinator, a Keychain in memory and a clock.
     init(origin: CoordinatorOrigin, client: AccountSessionClient, vault: SessionVault,
-         now: @escaping @Sendable () -> Date) {
+         clock: DeviceClock) {
         self.origin = origin
         self.client = client
         self.vault = vault
-        self.now = now
+        self.clock = clock
     }
 
     /// The session this device keeps, or nil if it is signed out. The
@@ -48,7 +48,7 @@ public final class DeviceAccount: Sendable {
     /// be asked, as when this device is offline. Nothing changes here.
     public func accepts(_ session: AccountSession) async throws -> Bool {
         guard session.origin == origin else { throw AccountError.invalidOrigin }
-        guard !session.hasExpired(at: now()) else { return false }
+        guard !session.hasExpired(at: clock.now()) else { return false }
         return try await client.standing(of: session) == .accepted
     }
 
@@ -72,7 +72,7 @@ public final class DeviceAccount: Sendable {
         }
         let replaced: AccountSession?
         do {
-            let lasts = made.expiresAt.timeIntervalSince(now())
+            let lasts = made.expiresAt.timeIntervalSince(clock.now())
             guard lasts > 0, lasts <= Self.longestSession else { throw AccountError.invalidResponse }
             try Task.checkCancellation()
             replaced = try vault.replace(with: made)
@@ -80,7 +80,7 @@ public final class DeviceAccount: Sendable {
             discard(made)
             throw error
         }
-        if let replaced, !replaced.hasExpired(at: now()) { discard(replaced) }
+        if let replaced, !replaced.hasExpired(at: clock.now()) { discard(replaced) }
         return made
     }
 
@@ -96,7 +96,7 @@ public final class DeviceAccount: Sendable {
         let forgotten = Result { try vault.remove(session) }
         var confirmed = true
         // One that has expired has ended at the coordinator already.
-        if !session.hasExpired(at: now()) {
+        if !session.hasExpired(at: clock.now()) {
             confirmed = await Task { [client] in (try? await client.signOut(session.token)) != nil }.value
         }
         try forgotten.get()
@@ -104,7 +104,9 @@ public final class DeviceAccount: Sendable {
     }
 
     /// Forgets `session` on this device only, once the coordinator no longer
-    /// accepts it. A session kept since then stays.
+    /// accepts it. A session kept since then stays. While a deletion is
+    /// unconfirmed, use ``checkDeletion(of:)`` instead, which says why the
+    /// session ended.
     public func forget(_ session: AccountSession) throws {
         guard session.origin == origin else { throw AccountError.invalidOrigin }
         try vault.remove(session)

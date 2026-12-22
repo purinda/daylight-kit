@@ -6,39 +6,40 @@ import Testing
 /// This device's account, against a stand-in coordinator and a Keychain in
 /// memory. Every account, code and token here is made up.
 struct DeviceAccountTests {
-    private static let start = Date(timeIntervalSince1970: 1_800_000_000)
-    private static let day: TimeInterval = 24 * 60 * 60
-    private let keychain = SyntheticKeychain()
+    static let start = Date(timeIntervalSince1970: 1_800_000_000)
+    static let day: TimeInterval = 24 * 60 * 60
+    let keychain = SyntheticKeychain()
+    let clock = SyntheticClock(now: Self.start)
 
-    private func account(_ stub: StubCoordinator,
-                         now: @escaping @Sendable () -> Date = { Self.start }) -> DeviceAccount {
+    /// As if the app had just started, so it knows only what the Keychain does.
+    func account(_ stub: StubCoordinator, clock: DeviceClock? = nil) -> DeviceAccount {
         DeviceAccount(origin: stub.origin,
                       client: AccountSessionClient(origin: stub.origin, protocols: [StubProtocol.self],
                                                    retries: PauseRecorder().retries),
-                      vault: vault(stub.origin), now: now)
+                      vault: vault(stub.origin), clock: clock ?? self.clock.device)
     }
 
-    private func vault(_ origin: CoordinatorOrigin) -> SessionVault {
+    func vault(_ origin: CoordinatorOrigin) -> SessionVault {
         SessionVault(origin: origin, service: "test.account", calls: keychain.calls)
     }
 
-    private func apple() throws -> AppleSignIn {
+    func apple() throws -> AppleSignIn {
         try AppleSignIn(nonce: SignInNonce(String(repeating: "1e", count: 32)), code: Data("code".utf8))
     }
 
-    private func session(_ stub: StubCoordinator, _ digits: String, days: Double = 30) throws -> AccountSession {
+    func session(_ stub: StubCoordinator, _ digits: String, days: Double = 30) throws -> AccountSession {
         AccountSession(origin: stub.origin, token: try SessionToken(String(repeating: digits, count: 32)),
                        expiresAt: Self.start + days * Self.day)
     }
 
     /// The coordinator's reply that makes `session`.
-    private func made(_ session: AccountSession) -> StubCoordinator.Reply {
+    func made(_ session: AccountSession) -> StubCoordinator.Reply {
         let end = Int(session.expiresAt.timeIntervalSince1970)
         return .json(200, #"{"token":"\#(session.token.value)","expires_at":\#(end)}"#)
     }
 
     /// Each request as its method, the end of its path and whose it is.
-    private func said(_ requests: [StubCoordinator.Recorded]) -> [String] {
+    func said(_ requests: [StubCoordinator.Recorded]) -> [String] {
         requests.map { request in
             let token = request.headers["Authorization"].map { " " + $0.dropFirst("Bearer ".count).prefix(2) } ?? ""
             return "\(request.method) \(request.path.split(separator: "/").last ?? "")\(token)"
@@ -127,10 +128,10 @@ struct DeviceAccountTests {
     @Test func endsASessionCancelledJustBeforeItIsKept() async throws {
         let stub = try StubCoordinator([])
         stub.reply(with: [made(try session(stub, "a1")), .empty(204)])
-        let account = account(stub) {
+        let account = account(stub, clock: DeviceClock(now: {
             withUnsafeCurrentTask { $0?.cancel() }
             return Self.start
-        }
+        }))
         let apple = try apple()
         await #expect(throws: CancellationError.self) { try await Task { try await account.signIn(with: apple) }.value }
         #expect(said(await stub.waitForRequests(2)) == ["POST exchange", "DELETE session a1"])
@@ -161,6 +162,11 @@ struct DeviceAccountTests {
         await #expect(throws: AccountError.invalidOrigin) { try await account(stub).accepts(elsewhere) }
         await #expect(throws: AccountError.invalidOrigin) { try await account(stub).signOut(elsewhere) }
         #expect(throws: AccountError.invalidOrigin) { try account(stub).forget(elsewhere) }
+        await #expect(throws: AccountError.invalidOrigin) {
+            try await account(stub).deleteAccount(of: elsewhere, confirmedBy: apple())
+        }
+        await #expect(throws: AccountError.invalidOrigin) { try await account(stub).checkDeletion(of: elsewhere) }
+        #expect(throws: AccountError.invalidOrigin) { try account(stub).hasUnconfirmedDeletion(of: elsewhere) }
         #expect(stub.requests.isEmpty && other.requests.isEmpty && keychain.recorded.isEmpty)
     }
 

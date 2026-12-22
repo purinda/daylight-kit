@@ -73,16 +73,18 @@ public final class AccountSessionClient: Sendable {
     /// Whether the coordinator accepts `session`, asked again a few times if
     /// it can't be reached.
     func standing(of session: AccountSession) async throws -> Standing {
-        try await retries.run {
-            let reply = try await transport.send(URLRequest(url: sessionURL), token: session.token,
-                                                 accepting: [200, 401])
-            guard reply.status == 200 else { return .refused(reply.date) }
-            // A session's end never moves, so this would be another session's.
-            guard let current = try? JSONDecoder().decode(Current.self, from: reply.body),
-                  TimeInterval(current.expiresAt) == session.expiresAt.timeIntervalSince1970
-            else { throw AccountError.invalidResponse }
-            return .accepted
-        }
+        try await retries.run { try await standingAskedOnce(of: session) }
+    }
+
+    /// For a caller that asks again itself.
+    func standingAskedOnce(of session: AccountSession) async throws -> Standing {
+        let reply = try await transport.send(URLRequest(url: sessionURL), token: session.token, accepting: [200, 401])
+        guard reply.status == 200 else { return .refused(reply.date) }
+        // A session's end never moves, so this would be another session's.
+        guard let current = try? JSONDecoder().decode(Current.self, from: reply.body),
+              TimeInterval(current.expiresAt) == session.expiresAt.timeIntervalSince1970
+        else { throw AccountError.invalidResponse }
+        return .accepted
     }
 
     /// What is known once a deletion has been sent.

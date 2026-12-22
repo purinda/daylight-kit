@@ -13,6 +13,14 @@ final class StubCoordinator: Sendable {
         /// Held until the gate opens.
         var gate: Gate?
         var failure: URLError.Code?
+        /// Runs when the request arrives, before it is answered.
+        var arrival: (@Sendable () -> Void)?
+
+        func whenItArrives(_ action: @escaping @Sendable () -> Void) -> Reply {
+            var reply = self
+            reply.arrival = action
+            return reply
+        }
 
         static func json(_ status: Int, _ text: String, headers: [String: String] = [:]) -> Reply {
             Reply(status: status, headers: ["Content-Type": "application/json"].merging(headers) { $1 },
@@ -99,6 +107,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         }
         let reply = coordinator.answer(.init(method: request.httpMethod ?? "GET", path: url.path,
                                              headers: request.allHTTPHeaderFields ?? [:], body: Self.body(of: request)))
+        reply.arrival?()
         guard let gate = reply.gate else { return deliver(reply, for: url) }
         // A held reply still arrives on the loading thread, and only if
         // loading has not stopped by then.
@@ -186,6 +195,45 @@ final class PauseRecorder: Sendable {
     var recorded: [Duration] { delays.withLock { $0 } }
     var retries: Retries {
         Retries(pause: { [delays] delay in delays.withLock { $0.append(delay) } }, random: { 0.5 })
+    }
+}
+
+/// A device's clocks, which move only when a test moves them or a pause
+/// passes, at once.
+final class SyntheticClock: Sendable {
+    private struct State {
+        var now: Date
+        var steady = Duration.zero
+        var pauses: [Duration] = []
+        var beforePause: (@Sendable () -> Void)?
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(now: Date) { state = OSAllocatedUnfairLock(initialState: State(now: now)) }
+
+    var now: Date { state.withLock { $0.now } }
+    var pauses: [Duration] { state.withLock { $0.pauses } }
+
+    func pass(_ time: Duration) {
+        state.withLock { state in
+            state.steady += time
+            state.now += TimeInterval(time.components.seconds)
+        }
+    }
+
+    /// Moves only the time of day, as a person can.
+    func move(by seconds: TimeInterval) { state.withLock { $0.now += seconds } }
+
+    func beforeEachPause(_ action: @escaping @Sendable () -> Void) { state.withLock { $0.beforePause = action } }
+
+    var device: DeviceClock {
+        DeviceClock(now: { [self] in now }, steady: { [self] in state.withLock { $0.steady } }, pause: { [self] time in
+            state.withLock { $0.beforePause }?()
+            try Task.checkCancellation()
+            state.withLock { $0.pauses.append(time) }
+            pass(time)
+        })
     }
 }
 
