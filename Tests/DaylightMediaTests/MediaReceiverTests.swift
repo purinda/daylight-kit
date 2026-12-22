@@ -14,8 +14,8 @@ import Testing
         let decoder: SyntheticDecoder
         let receiver: MediaReceiver
 
-        init(refuses: Set<UInt32> = [], starts: Bool = true) {
-            decoder = SyntheticDecoder(log, refuses: refuses)
+        init(holds: Bool = false, refuses: Set<UInt32> = [], starts: Bool = true) {
+            decoder = SyntheticDecoder(log, holds: holds, refuses: refuses)
             receiver = MediaReceiver(codec: .h264, over: link, decoder: decoder, timing: clock.timing) { [log] in
                 log.add(.shown($0.number))
             }
@@ -39,6 +39,54 @@ import Testing
             await link.drained()
             await clock.looked()
             return !link.hasFailed
+        }
+
+        /// Every report so far of how the media is arriving.
+        var reports: [Report] { link.reports.map(Report.init) }
+    }
+
+    /// A report as a Mac reads it, taken apart by hand from the layout.
+    private struct Report: Equatable {
+        var newest: UInt32 = 0
+        var datagrams: UInt32 = 0
+        var bytes: UInt32 = 0
+        var queue: UInt16 = 0
+        var interval: UInt16 = 0
+        var skippedPictures: UInt32 = 0
+        var rebuiltPackets: UInt32 = 0
+        var concealedSound: UInt32 = 0
+
+        init() {}
+
+        init(_ message: Data) {
+            precondition(message.count == 30 && message.prefix(2) == Data([1, 2]), "Not a report")
+            let bytes = [UInt8](message)
+            func number(_ range: Range<Int>) -> UInt32 { bytes[range].reduce(0) { $0 << 8 | UInt32($1) } }
+            newest = number(2..<6)
+            datagrams = number(6..<10)
+            self.bytes = number(10..<14)
+            queue = UInt16(number(14..<16))
+            interval = UInt16(number(16..<18))
+            skippedPictures = number(18..<22)
+            rebuiltPackets = number(22..<26)
+            concealedSound = number(26..<30)
+        }
+
+        /// As it would be if no time had passed since the one before.
+        var timeless: Report {
+            var report = self
+            report.interval = 0
+            return report
+        }
+    }
+
+    /// Gives each datagram the sequence number after the last, and says
+    /// that the Mac let them go a millisecond apart.
+    private static func numbered(_ datagrams: [Data?], from sequence: inout UInt32) -> [Data] {
+        datagrams.compactMap(\.self).map { datagram in
+            defer { sequence &+= 1 }
+            return SyntheticTransport.datagram(datagram[1], datagram.dropFirst(10), sequence: sequence,
+                                               sent: sequence &* 1000)
         }
     }
 
@@ -282,6 +330,137 @@ import Testing
         #expect(receiving.log.shown == [1, 2, 3, 4])
     }
 
+    // MARK: Reports
+
+    @Test func tellsTheMacWhatHasCome() async {
+        let receiving = Receiving()
+        var video = SyntheticVideo()
+        var sequence: UInt32 = 40
+        let first = Self.numbered(Self.picture(1, &video).datagrams + [Self.sound, Self.sound], from: &sequence)
+        // One comes twice, and one can't be read at all.
+        receiving.link.give(first + [first[1], Data([2, 1]) + Data(count: 100)])
+        #expect(await receiving.goesOn())
+        var expected = Report()
+        expected.newest = sequence - 1
+        expected.datagrams = UInt32(first.count)
+        expected.bytes = UInt32(first.reduce(0) { $0 + $1.count })
+        #expect(receiving.reports.last?.timeless == expected)
+
+        // The counts are of everything so far.
+        let second = Self.numbered(Self.picture(2, &video).datagrams, from: &sequence)
+        receiving.link.give(second)
+        #expect(await receiving.goesOn())
+        expected.newest = sequence - 1
+        expected.datagrams += UInt32(second.count)
+        expected.bytes += UInt32(second.reduce(0) { $0 + $1.count })
+        #expect(receiving.reports.last?.timeless == expected)
+        await receiving.log.wait(for: .shown(2))
+    }
+
+    /// The Mac lowers its bitrate for every second without a report, so
+    /// they go whether or not anything has come.
+    @Test func reportsEachTimeItLooksThoughNothingComes() async {
+        let receiving = Receiving()
+        await receiving.clock.looked()
+        receiving.clock.advance(by: .milliseconds(100))
+        await receiving.clock.looked()
+        receiving.clock.advance(by: .milliseconds(250))
+        await receiving.clock.looked()
+        let reports = receiving.reports
+        #expect(reports.count >= 3)
+        #expect(reports.allSatisfy { $0.timeless == Report() })
+        // Each says how long it has been since the one before.
+        #expect(reports.map { Int($0.interval) }.reduce(0, +) == 350)
+        #expect(reports.map(\.interval).filter { $0 > 0 } == [100, 250])
+        #expect(receiving.link.sent == [])
+    }
+
+    @Test func reportsTheQueueOnThePath() async {
+        let receiving = Receiving()
+        await receiving.clock.looked()
+        /// A datagram of sound that the Mac let go at `sent`, in
+        /// microseconds.
+        func sound(_ sequence: UInt32, sent: UInt32) -> Data {
+            SyntheticTransport.datagram(2, Data(count: 140), sequence: sequence, sent: sent)
+        }
+        // The first comes however long after it was let go.
+        receiving.link.give([sound(1, sent: 5_000_000)])
+        #expect(await receiving.goesOn())
+        #expect(receiving.reports.last?.queue == 0)
+        // The next was let go 100 ms later and comes 140 ms later.
+        receiving.clock.advance(by: .milliseconds(140))
+        receiving.link.give([sound(2, sent: 5_100_000)])
+        #expect(await receiving.goesOn())
+        #expect(receiving.reports.map(\.queue).max() == 40)
+        // And nothing waits once the path has cleared.
+        receiving.clock.advance(by: .milliseconds(60))
+        receiving.link.give([sound(3, sent: 5_200_000)])
+        #expect(await receiving.goesOn())
+        #expect(receiving.reports.last?.queue == 0)
+        #expect(receiving.reports.last?.datagrams == 3)
+    }
+
+    @Test func reportsWhatWasLostAndWhatWasRebuilt() async {
+        let receiving = Receiving()
+        var video = SyntheticVideo()
+        let first = Self.picture(1, &video)
+        _ = Self.picture(2, &video)
+        let third = Self.picture(3, &video, isKeyframe: true)
+        // The first comes without one of its packets, the second not at
+        // all.
+        receiving.link.give(Array(first.datagrams.dropFirst()))
+        await receiving.log.wait(for: .shown(1))
+        receiving.link.give(third.datagrams)
+        await receiving.log.wait(for: .shown(3))
+        #expect(await receiving.goesOn())
+        #expect(receiving.reports.last?.skippedPictures == 1)
+        #expect(receiving.reports.last?.rebuiltPackets == 1)
+        #expect(receiving.reports.last?.concealedSound == 0)
+        #expect(receiving.decoder.pictures.map(\.bytes) == [first.bytes, third.bytes])
+    }
+
+    @Test func goesOnReportingWhileTheDecoderIsSlow() async {
+        let receiving = Receiving(holds: true)
+        var video = SyntheticVideo()
+        var sequence: UInt32 = 0
+        receiving.link.give(Self.numbered(Self.picture(1, &video).datagrams, from: &sequence))
+        await receiving.log.wait(for: .asked(1))
+        #expect(await receiving.goesOn())
+        let before = receiving.reports.count
+        // The decoder still has the picture, and more come.
+        let second = Self.numbered(Self.picture(2, &video).datagrams, from: &sequence)
+        receiving.link.give(second)
+        #expect(await receiving.goesOn())
+        #expect(receiving.reports.count > before)
+        #expect(receiving.reports.last?.newest == sequence - 1)
+        #expect(receiving.log.shown == [])
+        receiving.receiver.stop()
+    }
+
+    @Test func stopsReportingWhenTheDesktopStops() async throws {
+        let receiving = Receiving()
+        await receiving.clock.looked()
+        receiving.receiver.stop()
+        // A look that was under way may still report.
+        try await Task.sleep(for: .milliseconds(30))
+        let count = receiving.reports.count
+        #expect(count > 0)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(receiving.reports.count == count)
+    }
+
+    @Test func stopsReportingWhenItGivesTheDesktopUp() async throws {
+        let receiving = Receiving()
+        await receiving.clock.looked()
+        receiving.clock.advance(by: .seconds(10))
+        for await _ in receiving.link.failures { break }
+        let count = receiving.reports.count
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(receiving.reports.count == count)
+        // The look that gave it up said nothing.
+        #expect(receiving.reports.allSatisfy { $0.interval == 0 })
+    }
+
     /// The receiver's own clock, and the time it takes to give up on the
     /// first picture cut short.
     @Test func looksAtTheTimeItself() async {
@@ -296,5 +475,11 @@ import Testing
         // Long before the ten seconds that a first picture really has.
         #expect(took >= .milliseconds(300) && took < .seconds(5))
         #expect(link.sent == [])
+        // A report about every tenth of a second until then, each saying
+        // how long it had been. A busy machine may run a look late.
+        let intervals = link.reports.map { Int($0[16]) << 8 | Int($0[17]) }
+        #expect((1...3).contains(intervals.count))
+        #expect(intervals.allSatisfy { $0 >= 90 })
+        #expect(.milliseconds(intervals.reduce(0, +)) <= took)
     }
 }

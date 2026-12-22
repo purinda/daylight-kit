@@ -4,13 +4,15 @@ import os
 
 /// Stands in for a session's media link. It hands over what a test gives
 /// it, one datagram for each time it is asked, and keeps what the receiver
-/// tells the Mac.
+/// tells the Mac: its reports of how the media is arriving apart from the
+/// rest, since one goes every time the receiver looks at the clock.
 final class SyntheticTransport: MediaTransport {
     private struct State {
         var datagrams: [Data?] = []
         var asking: (@Sendable (Data?) -> Void)?
         var askedAhead = false
         var sent: [Data] = []
+        var reports: [Data] = []
         var failures = 0
     }
 
@@ -18,13 +20,19 @@ final class SyntheticTransport: MediaTransport {
     /// The desktop was ended because its media couldn't go on.
     let failures: AsyncStream<Void>
     private let failing: AsyncStream<Void>.Continuation
-    /// What the Mac is told about the media, as it is told.
+    /// What the Mac is told about the media, as it is told, but for the
+    /// reports.
     let messages: AsyncStream<Data>
     private let sending: AsyncStream<Data>.Continuation
 
     init() {
         (failures, failing) = AsyncStream.makeStream()
         (messages, sending) = AsyncStream.makeStream()
+    }
+
+    /// Whether a message is a report of how the media is arriving.
+    private static func isReport(_ message: Data) -> Bool {
+        message.count >= 2 && message[message.startIndex + 1] == 2
     }
 
     func receiveDatagram(_ completion: @escaping @Sendable (Data?) -> Void) {
@@ -36,6 +44,10 @@ final class SyntheticTransport: MediaTransport {
     }
 
     func send(_ message: Data) -> Bool {
+        guard !Self.isReport(message) else {
+            state.withLock { $0.reports.append(message) }
+            return true
+        }
         state.withLock { $0.sent.append(message) }
         sending.yield(message)
         return true
@@ -76,8 +88,10 @@ final class SyntheticTransport: MediaTransport {
 
     /// It was asked for one datagram before it had given another.
     var wasAskedAhead: Bool { state.withLock(\.askedAhead) }
-    /// Everything the Mac has been told so far.
+    /// Everything the Mac has been told so far, but for the reports.
     var sent: [Data] { state.withLock(\.sent) }
+    /// Every report of how the media is arriving so far.
+    var reports: [Data] { state.withLock(\.reports) }
 
     /// The next `count` things the Mac is told.
     func nextMessages(_ count: Int) async -> [Data] {
@@ -91,9 +105,13 @@ final class SyntheticTransport: MediaTransport {
         return await failures.reduce(0) { count, _ in count + 1 }
     }
 
-    /// A packet as it comes on the link: 1 for video, 2 for sound.
-    static func datagram(_ channel: UInt8, _ packet: Data) -> Data {
-        Data([1, channel, 0, 0, 0, 1, 0, 0, 0, 1]) + packet
+    /// A packet as it comes on the link: 1 for video, 2 for sound. Every
+    /// one has the same sequence number and time unless a test gives it
+    /// others.
+    static func datagram(_ channel: UInt8, _ packet: Data, sequence: UInt32 = 1, sent: UInt32 = 1) -> Data {
+        var bytes = Data([1, channel])
+        for field in [sequence, sent] { withUnsafeBytes(of: field.bigEndian) { bytes.append(contentsOf: $0) } }
+        return bytes + packet
     }
 
     /// The datagrams of a picture's packets, block by block.

@@ -24,7 +24,9 @@ extension MediaLink: MediaTransport {}
 /// queue must never wait. The pictures are decoded on another, so that
 /// neither waits for the decoder. When the pictures stop, it asks the Mac
 /// for a keyframe, and in the end gives the desktop up: see
-/// ``VideoRecovery``. Sound and the Mac's own messages about its media are
+/// ``VideoRecovery``. Every tenth of a second it tells the Mac what has
+/// come and how the path is doing, which the Mac sets its bitrate by: see
+/// ``PathMeasure``. Sound and the Mac's own messages about its media are
 /// not read yet.
 final class MediaReceiver: SessionMedia, @unchecked Sendable {
     /// So many datagrams in a row that can't be read end the desktop.
@@ -33,7 +35,8 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     /// How long the receiver waits for each thing, and how it tells the
     /// time. Only tests choose others.
     struct Timing: Sendable {
-        /// Between looks at how the media is doing.
+        /// Between looks at how the media is doing, and between reports to
+        /// the Mac.
         var check: Duration = .milliseconds(100)
         var video = VideoRecovery.Timing()
         var now: @Sendable () -> ContinuousClock.Instant = { .now }
@@ -55,6 +58,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     private var unreadable = 0
     /// The packets have made a whole picture.
     private var passedAny = false
+    private var path: PathMeasure
 
     /// `show` is given each picture in turn, on the queue that decodes
     /// them, and shouldn't keep it long. `decoder` is the system's unless a
@@ -66,6 +70,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         let now = timing.now
         let recovery = VideoRecovery(timing: timing.video, at: now()) { [link] in link.send($0.bytes) }
         pictures = PictureStream(codec: codec)
+        path = PathMeasure(at: now())
         self.link = link
         self.timing = timing
         self.queue = queue
@@ -90,7 +95,10 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         checks.schedule(deadline: .now() + timing.check.interval, repeating: timing.check.interval,
                         leeway: .milliseconds(10))
         checks.setEventHandler { [weak self] in self?.check() }
-        queue.async { [recovery, now = timing.now] in recovery.begin(at: now()) }
+        queue.async { [self, now = timing.now] in
+            recovery.begin(at: now())
+            path = PathMeasure(at: now())
+        }
         checks.resume()
         receiveNext()
     }
@@ -133,6 +141,9 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     private func read(_ bytes: Data) -> Bool {
         do throws(WireError) {
             let datagram = try MediaDatagram(bytes)
+            let now = timing.now()
+            // The sequence counts sound too, so both are measured.
+            path.received(sequence: datagram.sequence, sent: datagram.sent, length: bytes.count, at: now)
             guard datagram.channel == .video else { return true }
             let ready = try pictures.receive(datagram.packet)
             unreadable = 0
@@ -141,7 +152,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
                 decoding.take(picture)
             }
             recovery.videoCame(newest: pictures.newest, needsKeyframe: pictures.needsKeyframe,
-                               passedAny: passedAny, at: timing.now())
+                               passedAny: passedAny, at: now)
         } catch {
             unreadable += 1
         }
@@ -150,13 +161,21 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
 
     /// Asks again for a keyframe that is still needed, and ends a desktop
     /// whose pictures have stopped. That covers a Mac that has gone quiet,
-    /// since no picture comes from one.
+    /// since no picture comes from one. Then tells the Mac how its media is
+    /// arriving, whether or not any has: it lowers its bitrate for every
+    /// second without a report. Nothing here waits for the decoder.
     private func check() {
         guard !isStopped else { return }
         let counts = decoding.counts
-        if !recovery.check(decoded: counts.decoded, awaitsKeyframe: counts.awaitsKeyframe, at: timing.now()) {
-            fail()
+        let now = timing.now()
+        guard recovery.check(decoded: counts.decoded, awaitsKeyframe: counts.awaitsKeyframe, at: now) else {
+            return fail()
         }
+        let report = ReceiverReport(path: path.reading(at: now),
+                                    skippedPictures: UInt32(truncatingIfNeeded: pictures.skippedPictures),
+                                    rebuiltPackets: UInt32(truncatingIfNeeded: pictures.rebuiltPackets),
+                                    concealedSound: 0)
+        link.send(MediaMessage.report(report).bytes)
     }
 }
 
