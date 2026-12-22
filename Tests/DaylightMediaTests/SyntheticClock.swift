@@ -33,9 +33,13 @@ final class SyntheticClock: Sendable {
     /// Returns once a receiver that has nothing else to do has looked at
     /// how its media is doing, from start to finish, since this was called.
     /// It looks at the clock each time it does, and the look that was under
-    /// way may have begun before.
+    /// way may have begun before. A receiver that has stopped looking never
+    /// will, so this gives up when the test is cancelled, as one that runs
+    /// out of time is.
     func looked() async {
         let before = state.withLock(\.looks)
-        while state.withLock(\.looks) < before + 3 { try? await Task.sleep(for: .milliseconds(1)) }
+        while state.withLock(\.looks) < before + 3, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
     }
 }

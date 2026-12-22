@@ -65,12 +65,15 @@ final class SyntheticTransport: MediaTransport {
     var hasFailed: Bool { state.withLock { $0.failures > 0 } }
 
     /// Returns once everything given has been read: the receiver asks for
-    /// the next datagram only when it has dealt with the last.
+    /// the next datagram only when it has dealt with the last. A receiver
+    /// that has stopped never asks, so this gives up when the test is
+    /// cancelled, as one that runs out of time is.
     func drained() async {
-        while !state.withLock({ $0.asking != nil && $0.datagrams.isEmpty }) {
+        while !state.withLock({ $0.asking != nil && $0.datagrams.isEmpty }), !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(1))
         }
     }
+
     /// It was asked for one datagram before it had given another.
     var wasAskedAhead: Bool { state.withLock(\.askedAhead) }
     /// Everything the Mac has been told so far.
