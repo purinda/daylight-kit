@@ -22,7 +22,7 @@ let package = Package(
         .target(name: "DaylightAccount"),
         .target(name: "DaylightPairing", dependencies: ["DaylightIdentity"]),
         .target(name: "DaylightDirect", dependencies: ["DaylightIdentity", "DaylightInput", "DaylightWire"]),
-        .target(name: "DaylightMedia", dependencies: ["CNanors"]),
+        .target(name: "DaylightMedia", dependencies: ["CNanors", "DaylightDirect", "DaylightWire"]),
         .target(name: "DaylightInput", dependencies: ["DaylightWire"]),
         // nanors, unchanged. The README says where it is from.
         .target(name: "CNanors", exclude: ["LICENSE"]),
@@ -32,7 +32,7 @@ let package = Package(
         .testTarget(name: "DaylightPairingTests", dependencies: ["DaylightPairing", "DaylightIdentity"]),
         .testTarget(name: "DaylightDirectTests", dependencies: ["DaylightDirect", "DaylightIdentity", "DaylightInput"],
                     resources: [.copy("Fixtures")]),
-        .testTarget(name: "DaylightMediaTests", dependencies: ["DaylightMedia"]),
+        .testTarget(name: "DaylightMediaTests", dependencies: ["DaylightMedia", "DaylightDirect", "DaylightWire"]),
         .testTarget(name: "DaylightInputTests", dependencies: ["DaylightInput"]),
     ]
 )

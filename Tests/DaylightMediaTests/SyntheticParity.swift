@@ -20,19 +20,19 @@ enum SyntheticParity {
         return UInt8(sum)
     }
 
+    /// Every byte times every other.
+    private static let products: [[UInt8]] = (0...255).map { a in (0...255).map { product(a, $0) } }
+
     /// Every byte's inverse, found by trying them all. Zero has none.
-    static let inverses: [UInt8] = (0...255).map { a in
-        (0...255).first { product(a, $0) == 1 } ?? 0
-    }
+    private static let inverses: [UInt8] = products.map { UInt8($0.firstIndex(of: 1) ?? 0) }
 
     /// The parity packets for `data`, whose packets are all as long.
     static func packets(for data: [[UInt8]], count parity: Int) -> [[UInt8]] {
         (0..<parity).map { j in
             var sum = [UInt8](repeating: 0, count: data[0].count)
             for (i, packet) in data.enumerated() {
-                let factor = inverses[(parity + i) ^ j]
-                let products = (0...255).map { product(factor, UInt8($0)) }
-                for at in sum.indices { sum[at] ^= products[Int(packet[at])] }
+                let multiplied = products[Int(inverses[(parity + i) ^ j])]
+                for at in sum.indices { sum[at] ^= multiplied[Int(packet[at])] }
             }
             return sum
         }
