@@ -91,6 +91,15 @@ swift test
 xcodebuild test -scheme DaylightKit-Package -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
+### How long repair takes
+
+Some tests only measure, and run when asked to. They are worth reading only
+from a release build with nothing else running:
+
+```bash
+TEST_RUNNER_DAYLIGHT_MEASURE=1 xcodebuild test -scheme DaylightKit-Package -configuration Release ENABLE_TESTABILITY=YES -only-testing:DaylightMediaTests/RepairTimeTests -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
+```
+
 ### Only a real iPhone can confirm
 
 The simulator uses the Mac's network and has no mobile one. The tests show
