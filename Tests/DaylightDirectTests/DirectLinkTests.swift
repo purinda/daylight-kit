@@ -218,7 +218,10 @@ struct DirectLinkTests {
         let asked = try SyntheticWakePort { [port = host.port] in [try! signer.answer($0, port: port)] }
         let link = try await connector().connect(onLocalNetworkAt: .loopback, port: asked.port)
         #expect(link.control.state == .ready)
-        #expect(asked.received.count == 1 && host.connections == 1)
+        // It asked for this host, and again if a busy machine was slow to
+        // answer. How often it asks is LocalWakeTests' to check.
+        let request = try WakeRequest(wire: #require(asked.received.first).wire)
+        try request.verify(host: Self.hostID, now: Date(), verifier: signer.verifier)
     }
 
     @Test(.timeLimit(.minutes(1))) func triesAgainWhenTheHostDropsAConnection() async throws {
