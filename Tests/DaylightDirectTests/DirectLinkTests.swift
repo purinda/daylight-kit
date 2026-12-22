@@ -56,6 +56,8 @@ struct DirectLinkTests {
         #expect(host.certificates == [device.certificate])
         // The host refuses any control stream but its connection's second.
         #expect(host.streamNumbers.filter { $0 != 0 } == [4])
+        // It could not have gone over the mobile network.
+        #expect(link.control.parameters.prohibitedInterfaceTypes == [.cellular])
         // Nothing is left over on the control stream, either way.
         peer.send(Data([1, 2]))
         #expect(await read(link.control, 2) == Data([1, 2]))

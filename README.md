@@ -79,3 +79,20 @@ swift test
 ```bash
 xcodebuild test -scheme DaylightKit-Package -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
+
+### Only a real iPhone can confirm
+
+The simulator uses the Mac's network and has no mobile one. The tests show
+that a connection on the local network prohibits the mobile network, and that
+one with no other way to its address fails at once. Still to check on an
+iPhone:
+
+- With Wi-Fi off and mobile data on, pairing, checking a paired Mac and
+  connecting to it all fail at once, not after several seconds.
+- With the Mac joined to the iPhone's Personal Hotspot, all three still work.
+  They should, as the iPhone reaches the Mac through the network that it
+  serves, not through the mobile one.
+- On Wi-Fi without internet access, with mobile data on, all three still work.
+- With a VPN to the Mac's network running over mobile data, note whether they
+  work. A VPN has an interface of its own, but Apple doesn't say whether
+  prohibiting the mobile network also rules out a VPN that runs over it.

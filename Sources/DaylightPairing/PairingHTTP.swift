@@ -42,7 +42,8 @@ enum HTTPRequest {
 /// means for the user, which depends on how far the exchange had got.
 enum ExchangeError: Error, Equatable, Sendable {
     /// Nothing accepted the connection, it failed, or it ended before the
-    /// whole reply arrived.
+    /// whole reply arrived. Or this device had no way there but the mobile
+    /// network, which is never used.
     case connection
     /// No whole reply arrived in time.
     case timedOut

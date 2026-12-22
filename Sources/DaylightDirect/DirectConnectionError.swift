@@ -1,7 +1,7 @@
 /// Why a direct connection to a paired Mac could not be made.
 public enum DirectConnectionError: Error, Equatable, Sendable {
     /// This device has no way to the Mac's address, as when Wi-Fi is off or
-    /// nothing has that address.
+    /// nothing has that address. The mobile network is never a way there.
     case unreachable
     /// Local Network access is off for this app.
     case localNetworkDenied

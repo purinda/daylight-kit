@@ -168,6 +168,20 @@ struct PairingConnectionTests {
         #expect(await host.requests() == ["/serverinfo"])
     }
 
+    /// Loopback stands in for the mobile network, which no Mac or simulator
+    /// has: a connection that may use neither has no way to 127.0.0.1.
+    @Test(.timeLimit(.minutes(1))) func failsAtOnceRatherThanUseTheMobileNetwork() async throws {
+        let host = NWEndpoint.hostPort(host: "127.0.0.1", port: 47_989)
+        let allowed = HTTPExchange.connection(to: host, tls: nil, tcp: .init()).parameters
+        #expect(allowed.prohibitedInterfaceTypes == [.cellular])
+        let parameters = allowed.copy()
+        parameters.prohibitedInterfaceTypes = [.cellular, .loopback]
+        let (state, path) = await settled(NWConnection(to: host, using: parameters))
+        // Not that nothing listens there, which also fails at once.
+        #expect(path?.status == .unsatisfied && path?.unsatisfiedReason == .notAvailable)
+        #expect(HTTPExchange.reaction(to: state, pinRejected: false, localNetworkDenied: false) == .fail(.connection))
+    }
+
     @Test func waitsOnlyForLocalNetworkAccess() {
         func reaction(_ state: NWConnection.State, pinRejected: Bool = false,
                       denied: Bool = false) -> HTTPExchange.Reaction {
@@ -188,4 +202,14 @@ struct PairingConnectionTests {
         #expect(HTTPExchange.expiry(localNetworkDenied: true) == .localNetworkDenied)
         #expect(HTTPExchange.expiry(localNetworkDenied: false) == .timedOut)
     }
+}
+
+/// The first state in which `connection` is of use or stuck, and its path.
+private func settled(_ connection: NWConnection) async -> (state: NWConnection.State, path: NWPath?) {
+    defer { connection.cancel() }
+    let (states, report) = AsyncStream.makeStream(of: NWConnection.State.self)
+    connection.stateUpdateHandler = { report.yield($0) }
+    connection.start(queue: DispatchQueue(label: "settled"))
+    let state = await states.first { $0 != .setup && $0 != .preparing } ?? .cancelled
+    return (state, connection.currentPath)
 }

@@ -102,7 +102,7 @@ final class LocalWake: @unchecked Sendable {
         }
         requests += 1
         close()
-        let connection = NWConnection(host: .ipv4(address), port: port, using: .udp)
+        let connection = Self.connection(to: address, port: port)
         self.connection = connection
         connection.stateUpdateHandler = { [weak self, weak connection] state in
             guard let self, let connection, connection === self.connection else { return }
@@ -175,6 +175,15 @@ final class LocalWake: @unchecked Sendable {
 }
 
 extension LocalWake {
+    /// A connection for one request. It never uses the mobile network. With
+    /// Wi-Fi off, a private address could have a route there, and the signed
+    /// request would leave this network for no one to answer.
+    static func connection(to address: IPv4Address, port: NWEndpoint.Port) -> NWConnection {
+        let parameters = NWParameters.udp
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        return NWConnection(host: .ipv4(address), port: port, using: parameters)
+    }
+
     /// What asking does when its connection's state changes.
     enum Reaction: Equatable {
         case ask

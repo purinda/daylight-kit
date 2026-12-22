@@ -116,9 +116,7 @@ final class HTTPExchange: @unchecked Sendable {
             }, queue)
             security = options
         }
-        let parameters = NWParameters(tls: security, tcp: tcp)
-        (parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
-        return NWConnection(to: endpoint, using: parameters)
+        return Self.connection(to: endpoint, tls: security, tcp: tcp)
     }
 
     private var localNetworkDenied: Bool {
@@ -172,6 +170,17 @@ final class HTTPExchange: @unchecked Sendable {
 }
 
 extension HTTPExchange {
+    /// A connection to `endpoint` over IPv4 that never uses the mobile
+    /// network. With Wi-Fi off, a private address could have a route there,
+    /// and the request would leave this network for no one to answer.
+    static func connection(to endpoint: NWEndpoint, tls: NWProtocolTLS.Options?,
+                           tcp: NWProtocolTCP.Options) -> NWConnection {
+        let parameters = NWParameters(tls: tls, tcp: tcp)
+        (parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        return NWConnection(to: endpoint, using: parameters)
+    }
+
     /// What a request does when its connection's state changes.
     enum Reaction: Equatable {
         case send

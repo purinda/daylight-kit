@@ -131,8 +131,15 @@ final class LinkOpening: @unchecked Sendable {
             presented = true
             reply(own)
         }, queue)
+        return Self.parameters(quic, from: local)
+    }
+
+    /// How a link reaches a host on this network: from the address of
+    /// `local`, straight there, and never over the mobile network.
+    static func parameters(_ quic: NWProtocolQUIC.Options, from local: NWEndpoint) -> NWParameters {
         let parameters = NWParameters(quic: quic)
         parameters.requiredLocalEndpoint = local
+        parameters.prohibitedInterfaceTypes = [.cellular]
         parameters.preferNoProxies = true
         parameters.setPrivacyContext(.init(description: "app.daylight.kit.link"))
         return parameters
