@@ -1,7 +1,7 @@
 import Foundation
 
 /// The coordinator's account routes: starts, checks and ends this device's
-/// session. Each call is one attempt.
+/// session. Only ending one is tried again if it fails.
 public final class AccountSessionClient: Sendable {
     static let maximumBytes = 8 * 1024
     /// For a request that makes the coordinator ask Apple, which it may do
@@ -12,14 +12,17 @@ public final class AccountSessionClient: Sendable {
     private let sessionURL: URL
     private let transport: CoordinatorTransport
     private let patientTransport: CoordinatorTransport
+    private let retries: Retries
 
     public convenience init(origin: CoordinatorOrigin) {
-        self.init(origin: origin, protocols: [])
+        self.init(origin: origin, protocols: [], retries: Retries())
     }
 
-    /// Tests supply URL protocols. They change neither the origin nor any check.
-    init(origin: CoordinatorOrigin, protocols: [AnyClass]) {
+    /// Tests supply URL protocols and a clock. They change neither the origin
+    /// nor any check.
+    init(origin: CoordinatorOrigin, protocols: [AnyClass], retries: Retries) {
         self.origin = origin
+        self.retries = retries
         sessionURL = origin.endpoint("v1/auth/session")
         transport = CoordinatorTransport(requestTimeout: 10, resourceTimeout: 20, maximumBytes: Self.maximumBytes,
                                          protocols: protocols)
@@ -77,15 +80,11 @@ public final class AccountSessionClient: Sendable {
     }
 
     /// Ends the session. A session the coordinator no longer accepts has
-    /// ended already.
+    /// ended already, so trying again after a lost answer does no harm.
     public func signOut(_ token: SessionToken) async throws {
         var request = URLRequest(url: sessionURL)
         request.httpMethod = "DELETE"
-        do {
-            _ = try await transport.send(request, token: token, accepting: [204, 401])
-        } catch {
-            throw CoordinatorTransport.surfaced(error)
-        }
+        _ = try await retries.run { try await transport.send(request, token: token, accepting: [204, 401]) }
     }
 
     private struct Started: Decodable { let nonce: String }

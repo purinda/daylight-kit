@@ -10,7 +10,7 @@ struct SignInTests {
     private static let code = "c0a7.example/code+0"
 
     private func client(_ stub: StubCoordinator) -> AccountSessionClient {
-        AccountSessionClient(origin: stub.origin, protocols: [StubProtocol.self])
+        AccountSessionClient(origin: stub.origin, protocols: [StubProtocol.self], retries: PauseRecorder().retries)
     }
 
     private func signIn() throws -> AppleSignIn {

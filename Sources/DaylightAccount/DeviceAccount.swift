@@ -87,6 +87,32 @@ public final class DeviceAccount: Sendable {
         return made
     }
 
+    /// Forgets `session` on this device, even offline, then asks the
+    /// coordinator to end it. Cancelling the task doesn't stop either.
+    ///
+    /// Throws ``AccountError/signOutNotConfirmed`` if the coordinator didn't
+    /// confirm it: this device is signed out all the same. Only
+    /// ``AccountError/keychain(_:)`` means that this device still keeps the
+    /// session, and the coordinator has been asked to end it even then.
+    public func signOut(_ session: AccountSession) async throws {
+        guard session.origin == origin else { throw AccountError.invalidOrigin }
+        let forgotten = Result { try vault.remove(session) }
+        var confirmed = true
+        // One that has expired has ended at the coordinator already.
+        if !session.hasExpired(at: now()) {
+            confirmed = await Task { [client] in (try? await client.signOut(session.token)) != nil }.value
+        }
+        try forgotten.get()
+        guard confirmed else { throw AccountError.signOutNotConfirmed }
+    }
+
+    /// Forgets `session` on this device only, once the coordinator no longer
+    /// accepts it. A session kept since then stays.
+    public func forget(_ session: AccountSession) throws {
+        guard session.origin == origin else { throw AccountError.invalidOrigin }
+        try vault.remove(session)
+    }
+
     /// Ends a session that nobody holds any more, if the coordinator can be
     /// reached. Nobody waits for it.
     private func discard(_ session: AccountSession) {

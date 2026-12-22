@@ -20,6 +20,10 @@ public enum AccountError: Error, Equatable, Sendable {
     /// `errSecInteractionNotAllowed` until this device is first unlocked
     /// after it starts.
     case keychain(OSStatus)
+    /// This device has signed out and forgotten its session, but the
+    /// coordinator didn't confirm that it ended. Nobody holds the session
+    /// any more, and it ends by itself when it expires.
+    case signOutNotConfirmed
 }
 
 /// The coordinator's HTTPS origin, such as `https://daylight.example`,

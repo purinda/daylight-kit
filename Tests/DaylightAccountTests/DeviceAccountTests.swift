@@ -12,7 +12,8 @@ struct DeviceAccountTests {
 
     private func account(_ stub: StubCoordinator) -> DeviceAccount {
         DeviceAccount(origin: stub.origin,
-                      client: AccountSessionClient(origin: stub.origin, protocols: [StubProtocol.self]),
+                      client: AccountSessionClient(origin: stub.origin, protocols: [StubProtocol.self],
+                                                   retries: PauseRecorder().retries),
                       vault: vault(stub.origin), now: { Self.start })
     }
 
@@ -144,12 +145,90 @@ struct DeviceAccountTests {
         let stub = try StubCoordinator([]), other = try StubCoordinator([])
         let elsewhere = try session(other, "a1")
         await #expect(throws: AccountError.invalidOrigin) { try await account(stub).accepts(elsewhere) }
-        #expect(stub.requests.isEmpty && other.requests.isEmpty)
+        await #expect(throws: AccountError.invalidOrigin) { try await account(stub).signOut(elsewhere) }
+        #expect(throws: AccountError.invalidOrigin) { try account(stub).forget(elsewhere) }
+        #expect(stub.requests.isEmpty && other.requests.isEmpty && keychain.recorded.isEmpty)
     }
 
     @Test func aRefusingKeychainIsNotSignedOut() throws {
         let stub = try StubCoordinator([])
         keychain.refuse(.copy, with: errSecInteractionNotAllowed)
         #expect(throws: AccountError.keychain(errSecInteractionNotAllowed)) { try account(stub).session() }
+    }
+    // MARK: Signing out
+
+    @Test func signsOutHereAndAtTheCoordinator() async throws {
+        let stub = try StubCoordinator([.empty(204)])
+        let kept = try session(stub, "a1"), account = account(stub)
+        _ = try vault(stub.origin).replace(with: kept)
+        try await account.signOut(kept)
+        #expect(try account.session() == nil && keychain.items.isEmpty)
+        #expect(said(stub.requests) == ["DELETE session a1"])
+    }
+
+    /// It is forgotten before the coordinator is even asked.
+    @Test func signsOutHereEvenOffline() async throws {
+        let stub = try StubCoordinator([]), gate = Gate()
+        var lost = StubCoordinator.Reply.failing(.notConnectedToInternet)
+        lost.gate = gate
+        stub.reply(with: Array(repeating: lost, count: 3))
+        let kept = try session(stub, "a1"), account = account(stub)
+        _ = try vault(stub.origin).replace(with: kept)
+        let signingOut = Task { try await account.signOut(kept) }
+        _ = await stub.waitForRequests(1)
+        #expect(try account.session() == nil && keychain.items.isEmpty)
+        gate.open()
+        await #expect(throws: AccountError.signOutNotConfirmed) { try await signingOut.value }
+        #expect(said(stub.requests) == Array(repeating: "DELETE session a1", count: 3))
+    }
+
+    @Test func cancellingDoesNotStopSigningOut() async throws {
+        let stub = try StubCoordinator([]), gate = Gate()
+        var held = StubCoordinator.Reply.empty(503)
+        held.gate = gate
+        stub.reply(with: [held, .empty(204)])
+        let kept = try session(stub, "a1"), account = account(stub)
+        _ = try vault(stub.origin).replace(with: kept)
+        let signingOut = Task { try await account.signOut(kept) }
+        _ = await stub.waitForRequests(1)
+        signingOut.cancel()
+        gate.open()
+        try await signingOut.value
+        #expect(said(stub.requests) == ["DELETE session a1", "DELETE session a1"])
+        #expect(try account.session() == nil)
+    }
+
+    @Test func forgetsAnExpiredSessionWithoutAsking() async throws {
+        let stub = try StubCoordinator([])
+        let old = try session(stub, "a1", days: 0), account = account(stub)
+        _ = try vault(stub.origin).replace(with: old)
+        try await account.signOut(old)
+        #expect(try account.session() == nil && stub.requests.isEmpty)
+    }
+
+    /// The session still ends, though this device couldn't forget it.
+    @Test func saysWhenTheKeychainWouldNotForgetTheSession() async throws {
+        let stub = try StubCoordinator([.empty(204)], fallback: .empty(500))
+        let kept = try session(stub, "a1"), account = account(stub)
+        _ = try vault(stub.origin).replace(with: kept)
+        keychain.refuse(.delete, with: errSecNotAvailable)
+        await #expect(throws: AccountError.keychain(errSecNotAvailable)) { try await account.signOut(kept) }
+        #expect(said(stub.requests) == ["DELETE session a1"])
+        // With both failing, what is still kept here is what matters.
+        await #expect(throws: AccountError.keychain(errSecNotAvailable)) { try await account.signOut(kept) }
+        #expect(try account.session() == kept)
+    }
+
+    /// As when a late refusal of one session comes after the next sign-in.
+    @Test func neverForgetsAnotherSession() async throws {
+        let stub = try StubCoordinator([.empty(204)])
+        let old = try session(stub, "a1"), new = try session(stub, "b2"), account = account(stub)
+        _ = try vault(stub.origin).replace(with: new)
+        try account.forget(old)
+        try await account.signOut(old)
+        #expect(try account.session() == new)
+        #expect(said(stub.requests) == ["DELETE session a1"])
+        try account.forget(new)
+        #expect(try account.session() == nil && stub.requests.count == 1)
     }
 }
