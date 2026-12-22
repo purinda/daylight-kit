@@ -1,0 +1,298 @@
+import DaylightDirect
+import Foundation
+import os
+import Testing
+@testable import DaylightMedia
+
+/// Playing a desktop, with stand-ins for the session, the decoder and the
+/// clock.
+@Suite(.timeLimit(.minutes(1))) struct DesktopMediaTests {
+    /// What a caller of `play` hears, in the order it hears it.
+    private final class Heard: Sendable {
+        private let reasons = OSAllocatedUnfairLock(initialState: [EndReason]())
+        let endings: AsyncStream<EndReason>
+        private let ending: AsyncStream<EndReason>.Continuation
+
+        init() { (endings, ending) = AsyncStream.makeStream() }
+
+        func ended(_ reason: EndReason) {
+            reasons.withLock { $0.append(reason) }
+            ending.yield(reason)
+        }
+
+        var all: [EndReason] { reasons.withLock(\.self) }
+    }
+
+    /// The numbers of the pictures something was shown.
+    private final class Shown: Sendable {
+        private let numbers = OSAllocatedUnfairLock(initialState: [UInt32]())
+        let pictures: AsyncStream<UInt32>
+        private let showing: AsyncStream<UInt32>.Continuation
+
+        init() { (pictures, showing) = AsyncStream.makeStream() }
+
+        func show(_ picture: DecodedPicture) {
+            numbers.withLock { $0.append(picture.number) }
+            showing.yield(picture.number)
+        }
+
+        var all: [UInt32] { numbers.withLock(\.self) }
+
+        func wait(for number: UInt32) async {
+            for await next in pictures where next == number { return }
+        }
+    }
+
+    private struct Playing {
+        let session = SyntheticSession()
+        let log = DecodingLog()
+        let clock = SyntheticClock()
+        let heard = Heard()
+        let decoder: SyntheticDecoder
+        var video = SyntheticVideo()
+
+        init(holds: Bool = false) {
+            decoder = SyntheticDecoder(log, holds: holds)
+        }
+
+        /// Plays the desktop in a task of its own.
+        func play() -> Play {
+            Task { [session, decoder, clock, heard] in
+                do throws(LaunchError) {
+                    return .success(try await DesktopMedia.play(session, decoder: decoder, timing: clock.timing) {
+                        heard.ended($0)
+                    })
+                } catch {
+                    return .failure(error)
+                }
+            }
+        }
+
+        /// The Mac sends the next picture.
+        mutating func sendPicture() {
+            let isKeyframe = video.number == 1
+            let bytes = SyntheticVideo.picture(3000, isKeyframe: isKeyframe, seed: UInt64(video.number))
+            session.link.give(SyntheticTransport.datagrams(video.packets(of: bytes, isKeyframe: isKeyframe)))
+        }
+
+        /// Returns once the desktop has begun to play, and its media has
+        /// looked at the clock.
+        func begun() async {
+            for await _ in session.playing { break }
+            await clock.looked()
+        }
+    }
+
+    private typealias Play = Task<Result<DesktopMedia, LaunchError>, Never>
+
+    /// How playing came out. A test that runs out of time cancels it, so
+    /// that it ends.
+    private static func outcome(of play: Play) async -> Result<DesktopMedia, LaunchError> {
+        await withTaskCancellationHandler { await play.value } onCancel: { play.cancel() }
+    }
+
+    @Test func returnsOnceTheFirstPictureIsDecoded() async throws {
+        var playing = Playing(holds: true)
+        let returned = OSAllocatedUnfairLock(initialState: false)
+        let play = playing.play()
+        let result = Task { () -> Result<DesktopMedia, LaunchError> in
+            let result = await Self.outcome(of: play)
+            returned.withLock { $0 = true }
+            return result
+        }
+        playing.sendPicture()
+        // The picture has come whole, but nothing can be shown yet.
+        await playing.log.wait(for: .asked(1))
+        await playing.session.link.drained()
+        await playing.clock.looked()
+        #expect(!returned.withLock { $0 })
+        playing.decoder.answer()
+        let media = try await result.value.get()
+
+        // Whoever shows the desktop has its newest picture at once.
+        let shown = Shown()
+        media.show { shown.show($0) }
+        #expect(shown.all == [1])
+        playing.sendPicture()
+        await playing.log.wait(for: .asked(2))
+        playing.decoder.answer()
+        await shown.wait(for: 2)
+        #expect(shown.all == [1, 2])
+        #expect(playing.heard.all == [])
+        #expect(playing.session.stops == 0)
+        #expect(playing.session.plays == 1)
+    }
+
+    @Test func keepsTheNewestPictureForWhoeverShowsItLater() async throws {
+        var playing = Playing()
+        let play = playing.play()
+        playing.sendPicture()
+        let media = try await Self.outcome(of: play).get()
+        let watching = Shown()
+        media.show { watching.show($0) }
+        playing.sendPicture()
+        playing.sendPicture()
+        await watching.wait(for: 3)
+
+        let first = Shown(), second = Shown()
+        media.show { first.show($0) }
+        #expect(first.all == [3])
+
+        // Only the one given last is shown the pictures that follow.
+        media.show { second.show($0) }
+        #expect(second.all == [3])
+        playing.sendPicture()
+        await second.wait(for: 4)
+        #expect(first.all == [3])
+
+        // And none, once there is no one to show them.
+        media.show(nil)
+        playing.sendPicture()
+        let third = Shown()
+        media.show { third.show($0) }
+        await third.wait(for: 5)
+        #expect(second.all == [3, 4])
+        #expect(first.all == [3])
+        #expect(watching.all == [1, 2, 3])
+    }
+
+    @Test func throwsWhenTheDesktopEndsBeforeItsFirstPicture() async {
+        var playing = Playing(holds: true)
+        let play = playing.play()
+        playing.sendPicture()
+        await playing.log.wait(for: .asked(1))
+        playing.session.end(.hostStopped)
+        #expect(await Self.outcome(of: play).failure == .ended(.hostStopped))
+        // The caller hears of it once, from the call.
+        #expect(playing.heard.all == [])
+
+        // Nothing is left running: a picture that comes late is not read.
+        playing.decoder.answer()
+        playing.sendPicture()
+        #expect(playing.log.asked == [1])
+        #expect(playing.session.link.sent == [])
+    }
+
+    @Test func throwsWhenTheDesktopHasAlreadyEnded() async {
+        let playing = Playing()
+        playing.session.end(.revoked)
+        #expect(await Self.outcome(of: playing.play()).failure == .ended(.revoked))
+        #expect(playing.heard.all == [])
+        #expect(playing.session.plays == 0)
+        // It asked for nothing.
+        #expect(!playing.session.link.isAsked)
+    }
+
+    @Test func endsTheDesktopWhenCancelledBeforeItsFirstPicture() async {
+        var playing = Playing(holds: true)
+        let play = playing.play()
+        await playing.begun()
+        playing.sendPicture()
+        await playing.log.wait(for: .asked(1))
+        play.cancel()
+        #expect(await Self.outcome(of: play).failure == .cancelled)
+        #expect(playing.session.reason == .disconnected)
+        #expect(playing.session.stops == 1)
+        #expect(playing.heard.all == [])
+
+        // The picture that was being decoded changes nothing when it comes.
+        playing.decoder.answer()
+        playing.sendPicture()
+        #expect(playing.log.asked == [1])
+        #expect(playing.heard.all == [])
+    }
+
+    @Test func endsTheDesktopWhenCancelledBeforeItBegins() async {
+        let playing = Playing()
+        let play = Task { [session = playing.session, decoder = playing.decoder, clock = playing.clock,
+                           heard = playing.heard] () -> LaunchError? in
+            // The task is cancelled before it gets this far.
+            await Task.yield()
+            while !Task.isCancelled { await Task.yield() }
+            do throws(LaunchError) {
+                _ = try await DesktopMedia.play(session, decoder: decoder, timing: clock.timing) { heard.ended($0) }
+                return nil
+            } catch {
+                return error
+            }
+        }
+        play.cancel()
+        #expect(await play.value == .cancelled)
+        #expect(playing.session.reason == .disconnected)
+        #expect(playing.heard.all == [])
+    }
+
+    @Test func tellsOfAnEndingAfterTheFirstPicture() async throws {
+        var playing = Playing()
+        let play = playing.play()
+        playing.sendPicture()
+        _ = try await Self.outcome(of: play).get()
+        #expect(playing.heard.all == [])
+        playing.session.end(.endedByHost)
+        #expect(playing.heard.all == [.endedByHost])
+        // Only once, whatever follows.
+        playing.session.end(.timedOut)
+        playing.session.stop()
+        #expect(playing.heard.all == [.endedByHost])
+    }
+
+    @Test func tellsOfNothingOnceTheDesktopIsStopped() async throws {
+        var playing = Playing()
+        let play = playing.play()
+        playing.sendPicture()
+        let media = try await Self.outcome(of: play).get()
+        let shown = Shown()
+        media.show { shown.show($0) }
+        playing.session.stop()
+        playing.sendPicture()
+        playing.session.end(.timedOut)
+        #expect(playing.heard.all == [])
+        // The last picture stays for whoever shows the desktop.
+        #expect(shown.all == [1])
+        let later = Shown()
+        media.show { later.show($0) }
+        #expect(later.all == [1])
+    }
+
+    @Test func givesUpADesktopWhosePicturesNeverCome() async {
+        let playing = Playing()
+        let play = playing.play()
+        await playing.begun()
+        // The Mac is asked for a keyframe each second until the tenth.
+        for _ in 0..<9 {
+            playing.clock.advance(by: .seconds(1))
+            await playing.clock.looked()
+            #expect(playing.session.reason == nil)
+        }
+        playing.clock.advance(by: .seconds(1))
+        #expect(await Self.outcome(of: play).failure == .ended(.mediaFailed))
+        #expect(playing.heard.all == [])
+        #expect(playing.session.link.sent.count == 9)
+    }
+
+    @Test func tellsOfADesktopWhosePicturesStop() async throws {
+        var playing = Playing()
+        let play = playing.play()
+        playing.sendPicture()
+        _ = try await Self.outcome(of: play).get()
+        // The media sees the picture before the clock moves.
+        await playing.clock.looked()
+        for _ in 0..<4 {
+            playing.clock.advance(by: .seconds(1))
+            await playing.clock.looked()
+            #expect(playing.heard.all == [])
+        }
+        playing.clock.advance(by: .seconds(1))
+        for await reason in playing.heard.endings {
+            #expect(reason == .mediaFailed)
+            break
+        }
+        #expect(playing.heard.all == [.mediaFailed])
+    }
+}
+
+private extension Result {
+    var failure: Failure? {
+        if case .failure(let failure) = self { failure } else { nil }
+    }
+}

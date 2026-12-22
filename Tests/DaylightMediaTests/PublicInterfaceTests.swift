@@ -1,0 +1,15 @@
+import CoreVideo
+import DaylightDirect
+import DaylightMedia
+import Testing
+
+/// What an app can reach, without the access these tests otherwise have.
+@Suite struct PublicInterfaceTests {
+    @Test func anAppCanPlayADesktopAndShowItsPictures() {
+        let play: (DirectSession, @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) -> DesktopMedia
+            = DesktopMedia.play
+        let show: (DesktopMedia) -> ((@Sendable (DecodedPicture) -> Void)?) -> Void = DesktopMedia.show
+        let pixels: (DecodedPicture) -> CVPixelBuffer = \.pixels
+        _ = (play, show, pixels)
+    }
+}

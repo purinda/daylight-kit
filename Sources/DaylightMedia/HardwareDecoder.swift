@@ -5,17 +5,17 @@ import Foundation
 import os
 import VideoToolbox
 
-/// A picture that can be shown.
-struct DecodedPicture: @unchecked Sendable {
+/// A picture of the desktop that can be shown.
+public struct DecodedPicture: @unchecked Sendable {
     /// Its pixels. They are the decoder's: read them and keep them for as
     /// long as they are needed, but never write to them. They are in
     /// whatever form suits the hardware, which may be one that only the
     /// system's own layers and converters can read.
-    let pixels: CVPixelBuffer
+    public let pixels: CVPixelBuffer
     /// Its number, one more than that of the picture before. It wraps.
-    let number: UInt32
+    public let number: UInt32
     /// When it was taken, by the Mac's clock.
-    let ticks: UInt32
+    public let ticks: UInt32
 }
 
 /// What decodes pictures: the system's decoder, or a stand-in for it in

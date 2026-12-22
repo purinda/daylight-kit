@@ -1,0 +1,175 @@
+import DaylightDirect
+import Foundation
+import os
+
+/// The pictures of a desktop that is playing.
+///
+/// ``play(_:ended:)`` makes one. It keeps the newest picture, so that
+/// whatever shows the desktop has a picture at once, whenever it begins.
+/// Letting go of it doesn't end the desktop: the session does that.
+public final class DesktopMedia: Sendable {
+    private let pictures: Pictures
+
+    private init(_ pictures: Pictures) {
+        self.pictures = pictures
+    }
+
+    /// Plays a launched desktop: asks the Mac for its pictures and decodes
+    /// them. Returns once the first picture has been decoded, which is when
+    /// there is a desktop to show.
+    ///
+    /// Throws `.ended` if the desktop ends before that, and `.cancelled` if
+    /// the task is cancelled before that, which ends the desktop. Nothing is
+    /// left running after either. It has no time limit of its own, but a
+    /// desktop whose first picture hasn't come after ten seconds ends.
+    ///
+    /// `ended` is called once if the desktop ends after its first picture,
+    /// other than by ``DirectSession/stop()`` or by letting go of the
+    /// session. It is never called if this throws. It may be called before
+    /// the caller has this call's result. It is called on the connection's
+    /// queue: don't wait there for another queue.
+    public static func play(_ session: DirectSession,
+                            ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) -> DesktopMedia {
+        try await play(session, decoder: nil, timing: MediaReceiver.Timing(), ended: ended)
+    }
+
+    static func play(_ session: some PlayableSession, decoder: (any PictureDecoder)?, timing: MediaReceiver.Timing,
+                     ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) -> DesktopMedia {
+        let pictures = Pictures()
+        let beginning = Beginning(ended)
+        let receiver = MediaReceiver(codec: session.codec, over: session.transport, decoder: decoder,
+                                     timing: timing) { picture in
+            pictures.take(picture)
+            beginning.pictureCame()
+        }
+        try await session.play(receiver) { beginning.desktopEnded($0) }
+        let failure = await withTaskCancellationHandler {
+            await beginning.outcome()
+        } onCancel: {
+            beginning.cancel()
+        }
+        if let failure {
+            // Only a cancelled desktop is still going.
+            session.stop()
+            throw failure
+        }
+        return DesktopMedia(pictures)
+    }
+
+    /// Gives `show` the newest picture at once, and then each later one as
+    /// it is decoded, in order and one at a time. It takes the place of the
+    /// `show` given before, which isn't called again once this returns. Nil
+    /// only stops the one before.
+    ///
+    /// `show` is called on the thread that calls this, and after that on
+    /// the queue that decodes pictures, which it shouldn't keep long. Once
+    /// the desktop has ended no more pictures come, and the newest stays.
+    public func show(_ show: (@Sendable (DecodedPicture) -> Void)?) {
+        pictures.show(show)
+    }
+}
+
+/// A launched desktop, as playing it needs one: a ``DirectSession``, or a
+/// stand-in for it in tests.
+protocol PlayableSession: Sendable {
+    /// The codec of the pictures the Mac sends.
+    var codec: VideoCodec { get }
+    /// Carries the desktop's media.
+    var transport: any MediaTransport { get }
+    /// As ``DirectSession/play(_:ended:)``.
+    func play(_ media: any SessionMedia, ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError)
+    /// As ``DirectSession/stop()``.
+    func stop()
+}
+
+extension DirectSession: PlayableSession {
+    var codec: VideoCodec { reply.codec }
+    var transport: any MediaTransport { mediaLink }
+}
+
+/// The newest picture of a desktop, and what is shown each one.
+private final class Pictures: @unchecked Sendable {
+    /// Held while a picture is handed over, so that they are handed over one
+    /// at a time and in order. `show` may change what is shown from inside
+    /// itself.
+    private let turn = NSRecursiveLock()
+    private var newest: DecodedPicture?
+    private var show: (@Sendable (DecodedPicture) -> Void)?
+
+    func take(_ picture: DecodedPicture) {
+        turn.withLock {
+            newest = picture
+            show?(picture)
+        }
+    }
+
+    func show(_ show: (@Sendable (DecodedPicture) -> Void)?) {
+        turn.withLock {
+            self.show = show
+            if let newest { show?(newest) }
+        }
+    }
+}
+
+/// Whether a desktop got as far as its first picture, and who hears how it
+/// ends: the call that plays it until then, and `ended` after.
+private final class Beginning: Sendable {
+    private enum Phase {
+        /// No picture yet. The call that plays the desktop waits, once it
+        /// has got that far.
+        case waiting(CheckedContinuation<LaunchError?, Never>?)
+        case playing
+        case failed(LaunchError)
+    }
+
+    private let phase = OSAllocatedUnfairLock(uncheckedState: Phase.waiting(nil))
+    private let ended: @Sendable (EndReason) -> Void
+
+    init(_ ended: @escaping @Sendable (EndReason) -> Void) {
+        self.ended = ended
+    }
+
+    /// Nil once the first picture has been decoded, or why none will be.
+    func outcome() async -> LaunchError? {
+        await withCheckedContinuation { waiting in
+            let decided: LaunchError?? = phase.withLockUnchecked { phase in
+                switch phase {
+                case .waiting:
+                    phase = .waiting(waiting)
+                    return nil
+                case .playing: return .some(nil)
+                case .failed(let failure): return failure
+                }
+            }
+            if let decided { waiting.resume(returning: decided) }
+        }
+    }
+
+    func pictureCame() {
+        settle(.playing, telling: nil)
+    }
+
+    func cancel() {
+        settle(.failed(.cancelled), telling: .cancelled)
+    }
+
+    func desktopEnded(_ reason: EndReason) {
+        if !settle(.failed(.ended(reason)), telling: .ended(reason)) { ended(reason) }
+    }
+
+    /// Returns false if the first picture had already come.
+    @discardableResult
+    private func settle(_ settled: Phase, telling outcome: LaunchError?) -> Bool {
+        let (waiting, wasPlaying) = phase.withLockUnchecked { phase -> (CheckedContinuation<LaunchError?, Never>?, Bool) in
+            switch phase {
+            case .waiting(let waiting):
+                phase = settled
+                return (waiting, false)
+            case .playing: return (nil, true)
+            case .failed: return (nil, false)
+            }
+        }
+        waiting?.resume(returning: outcome)
+        return !wasPlaying
+    }
+}
