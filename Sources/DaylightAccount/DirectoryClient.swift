@@ -63,18 +63,18 @@ public final class DirectoryClient: Sendable {
     private let transport: CoordinatorTransport
     private let retries: Retries
 
-    /// `onUnauthorized` runs when the coordinator refuses the session, so the
-    /// app can ask the person to sign in again.
-    public convenience init(origin: CoordinatorOrigin, token: SessionToken,
-                            onUnauthorized: @escaping @Sendable () -> Void = {}) {
-        self.init(origin: origin, token: token, protocols: [], retries: Retries(), onUnauthorized: onUnauthorized)
+    /// The Macs on the account that `session` is signed in to, asked for only
+    /// where the session was made. `onUnauthorized` runs when the coordinator
+    /// refuses the session, so the app can ask the person to sign in again.
+    public convenience init(session: AccountSession, onUnauthorized: @escaping @Sendable () -> Void = {}) {
+        self.init(session: session, protocols: [], retries: Retries(), onUnauthorized: onUnauthorized)
     }
 
     /// Tests supply URL protocols and a clock. Neither changes any check.
-    init(origin: CoordinatorOrigin, token: SessionToken, protocols: [AnyClass], retries: Retries,
+    init(session: AccountSession, protocols: [AnyClass], retries: Retries,
          onUnauthorized: @escaping @Sendable () -> Void = {}) {
-        endpoint = origin.endpoint("v1/hosts")
-        self.token = token
+        endpoint = session.origin.endpoint("v1/hosts")
+        token = session.token
         self.onUnauthorized = onUnauthorized
         self.retries = retries
         transport = CoordinatorTransport(requestTimeout: 5, resourceTimeout: 8, maximumBytes: Self.maximumBytes,
