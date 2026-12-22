@@ -50,6 +50,8 @@ final class DecodingQueue: @unchecked Sendable {
         var halts = 0
         /// How many times the decoder has been reset.
         var resets = 0
+        /// The newest picture the decoder has been given.
+        var given: UInt32?
         /// The newest picture shown.
         var shown: UInt32?
         var stopped = false
@@ -68,7 +70,9 @@ final class DecodingQueue: @unchecked Sendable {
 
     private enum Answer {
         case show(DecodedPicture)
-        case refused
+        /// The decoder couldn't decode a picture. `newest` is the newest
+        /// that was lost with it.
+        case refused(newest: UInt32)
         /// For a picture that no longer matters.
         case late
     }
@@ -80,9 +84,11 @@ final class DecodingQueue: @unchecked Sendable {
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     /// `show` is given each decoded picture in turn, on the decoding queue.
-    /// `halted` is told the number of each picture at which decoding stops:
-    /// one the decoder couldn't decode, or one that found no room. It is
-    /// called on the decoding queue, or by whoever gave the picture.
+    /// `halted` is told the number of the picture at which decoding stops:
+    /// one that found no room, or the newest the decoder had been given when
+    /// it couldn't decode one. Decoding goes on only from a keyframe newer
+    /// than that. It is called on the decoding queue, or by whoever gave the
+    /// picture.
     init(decoder: any PictureDecoder, show: @escaping @Sendable (DecodedPicture) -> Void,
          halted: @escaping @Sendable (UInt32) -> Void) {
         self.decoder = decoder
@@ -152,7 +158,9 @@ final class DecodingQueue: @unchecked Sendable {
                 return nil
             }
             state.decoding += 1
-            return (state.waiting.removeFirst(), state.halts, state.resets)
+            let picture = state.waiting.removeFirst()
+            state.given = picture.number
+            return (picture, state.halts, state.resets)
         }
     }
 
@@ -164,27 +172,29 @@ final class DecodingQueue: @unchecked Sendable {
             // A picture that followed one the decoder couldn't decode.
             guard !state.stopped, resets == state.resets else { return (.late, false) }
             state.decoding -= 1
-            let answer = Self.answer(decoded, isKeyframe, halts, &state)
+            let answer = Self.answer(decoded, number, isKeyframe, halts, &state)
             let turn = !state.hasTurn && !state.waiting.isEmpty
             if turn { state.hasTurn = true }
             return (answer, turn)
         }
         switch answer {
         case .show(let picture): show(picture)
-        case .refused:
+        case .refused(let newest):
             decoder.reset()
-            halted(number)
+            halted(newest)
         case .late: break
         }
         if turn { giveWaiting() }
     }
 
-    private static func answer(_ decoded: DecodedPicture?, _ isKeyframe: Bool, _ halts: Int,
+    private static func answer(_ decoded: DecodedPicture?, _ number: UInt32, _ isKeyframe: Bool, _ halts: Int,
                                _ state: inout State) -> Answer {
         guard let decoded else {
             state.counts.refused += 1
             state.halt()
-            // Whatever the decoder still has needs this picture.
+            // Whatever the decoder still has is lost with this picture: it
+            // needs it, or is a keyframe that the reset takes with it.
+            let newest = state.given.map { $0.isNewer(than: number) ? $0 : number } ?? number
             state.resets += 1
             state.counts.discarded += state.decoding
             state.decoding = 0
@@ -193,7 +203,7 @@ final class DecodingQueue: @unchecked Sendable {
                 state.dropWaiting()
                 state.needsKeyframe = true
             }
-            return .refused
+            return .refused(newest: newest)
         }
         // The decoder answers in the order it was asked. If it ever didn't,
         // an older picture would not follow a newer one onto the screen.

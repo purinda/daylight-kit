@@ -119,7 +119,8 @@ import Testing
         decoding.decoder.answer()
         await decoding.log.wait(for: .asked(4))
         decoding.decoder.answer()
-        await decoding.log.wait(for: .halted(2))
+        // The newest of those lost with the second.
+        await decoding.log.wait(for: .halted(4))
         // The two that the decoder had, and the one waiting.
         #expect(decoding.queue.counts == DecodingQueue.Counts(decoded: 1, refused: 1, discarded: 3, awaitsKeyframe: true))
         #expect(decoding.log.resets == 1)
@@ -133,7 +134,7 @@ import Testing
         await decoding.log.wait(for: .shown(8))
         #expect(decoding.queue.counts == DecodingQueue.Counts(decoded: 3, refused: 1, discarded: 4))
         await decoding.end()
-        #expect(decoding.log.all == [.asked(1), .asked(2), .asked(3), .shown(1), .asked(4), .reset, .halted(2),
+        #expect(decoding.log.all == [.asked(1), .asked(2), .asked(3), .shown(1), .asked(4), .reset, .halted(4),
                                      .asked(7), .asked(8), .shown(7), .shown(8), .reset])
     }
 
@@ -150,8 +151,31 @@ import Testing
         decoding.decoder.answer(count: 4)
         await decoding.log.wait(for: .shown(6))
         #expect(decoding.queue.counts == DecodingQueue.Counts(decoded: 2, refused: 1, discarded: 3))
-        #expect(decoding.log.all == [.asked(1), .asked(2), .asked(3), .reset, .halted(1), .asked(5), .asked(6),
+        #expect(decoding.log.all == [.asked(1), .asked(2), .asked(3), .reset, .halted(3), .asked(5), .asked(6),
                                      .shown(5), .shown(6)])
+    }
+
+    /// A keyframe that the decoder had is lost with the picture before it.
+    /// Whoever asks the Mac for another has to know that, since the Mac
+    /// takes a keyframe it has sent for the answer.
+    @Test func losesAKeyframeTheDecoderHadWithThePictureBeforeIt() async {
+        let decoding = Decoding(refuses: [2, 5])
+        decoding.take(1...2, keyframes: [1])
+        await decoding.log.wait(for: .asked(2))
+        decoding.take(3...3, keyframes: [3])
+        await decoding.log.wait(for: .asked(3))
+        decoding.decoder.answer(count: 2)
+        await decoding.log.wait(for: .halted(3))
+        #expect(decoding.queue.counts == DecodingQueue.Counts(decoded: 1, refused: 1, discarded: 1, awaitsKeyframe: true))
+        // The decoder's answer for it no longer matters.
+        decoding.decoder.answer()
+        decoding.take(4...5, keyframes: [4])
+        await decoding.log.wait(for: .asked(5))
+        decoding.decoder.answer(count: 2)
+        // Nothing else was lost with the fifth.
+        await decoding.log.wait(for: .halted(5))
+        #expect(decoding.log.shown == [1, 4])
+        #expect(decoding.log.halted == [3, 5])
     }
 
     /// The decoder has room again for three once it has been reset,
@@ -160,14 +184,14 @@ import Testing
         let decoding = Decoding(refuses: [1])
         await decoding.fillDecoder()
         decoding.decoder.answer()
-        await decoding.log.wait(for: .halted(1))
+        await decoding.log.wait(for: .halted(3))
         decoding.take(4...8, keyframes: [4])
         await decoding.log.wait(for: .asked(6))
         // Answers for the two from before leave no more room.
         decoding.decoder.answer(count: 2)
         decoding.decoder.answer()
         await decoding.log.wait(for: .asked(7))
-        #expect(decoding.log.all == [.asked(1), .asked(2), .asked(3), .reset, .halted(1), .asked(4), .asked(5),
+        #expect(decoding.log.all == [.asked(1), .asked(2), .asked(3), .reset, .halted(3), .asked(4), .asked(5),
                                      .asked(6), .shown(4), .asked(7)])
     }
 
