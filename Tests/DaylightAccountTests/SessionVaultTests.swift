@@ -24,6 +24,8 @@ struct SessionVaultTests {
         #expect(try vault().replace(with: first) == nil)
         #expect(try vault().session() == first)
         #expect(try vault().replace(with: second) == first)
+        // It doesn't take its own place, or the caller would end it.
+        #expect(try vault().replace(with: second) == nil)
         #expect(try vault().session() == second)
         #expect(keychain.items.count == 1)
 

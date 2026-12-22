@@ -83,7 +83,7 @@ public final class DeviceAccount: Sendable {
             discard(made)
             throw error
         }
-        if let replaced, replaced.token != made.token, !replaced.hasExpired(at: now()) { discard(replaced) }
+        if let replaced, !replaced.hasExpired(at: now()) { discard(replaced) }
         return made
     }
 

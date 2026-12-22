@@ -94,7 +94,7 @@ final class SessionVault: Sendable {
         try lock.withLock { try kept() }
     }
 
-    /// Keeps `session`, and returns the one it takes the place of.
+    /// Keeps `session`, and returns another that it takes the place of.
     func replace(with session: AccountSession) throws -> AccountSession? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -103,7 +103,7 @@ final class SessionVault: Sendable {
         return try lock.withLock {
             let replaced = try kept()
             try keychain.write(data)
-            return replaced
+            return replaced?.token == session.token ? nil : replaced
         }
     }
 

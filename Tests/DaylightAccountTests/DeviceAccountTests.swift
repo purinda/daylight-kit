@@ -80,17 +80,6 @@ struct DeviceAccountTests {
         #expect(said(await stub.waitForRequests(3)) == ["POST exchange", "POST exchange", "DELETE session b2"])
     }
 
-    /// No coordinator should give one out twice, but ending it here would
-    /// end the sign-in.
-    @Test func neverEndsTheSessionItKeeps() async throws {
-        let stub = try StubCoordinator([])
-        let same = try session(stub, "a1")
-        stub.reply(with: [made(same), made(same), made(try session(stub, "b2")), .empty(204)])
-        for _ in 0..<3 { _ = try await account(stub).signIn(with: apple()) }
-        #expect(said(await stub.waitForRequests(4)).filter { $0.hasPrefix("DELETE") } == ["DELETE session a1"])
-        #expect(stub.requests.last?.method == "DELETE")
-    }
-
     @Test func aRefusedSignInChangesNothing() async throws {
         let stub = try StubCoordinator([.empty(400), .empty(503)])
         let kept = try session(stub, "a1")
