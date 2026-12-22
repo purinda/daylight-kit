@@ -108,6 +108,50 @@ struct SessionVaultTests {
         try vault().remove(session("b2"))
     }
 
+    // MARK: A deletion that is unconfirmed
+
+    @Test func notesAnUnconfirmedDeletionWithItsSession() throws {
+        let kept = try session("a1"), sentAt = Date(timeIntervalSince1970: 1_790_000_000)
+        #expect(try !vault().noteDeletion(of: kept, sentAt: sentAt) && keychain.items.isEmpty)
+        _ = try vault().replace(with: kept)
+        let without = try #require(keychain.items.first)
+        #expect(try vault().unconfirmedDeletion(of: kept) == nil)
+
+        #expect(try vault().noteDeletion(of: kept, sentAt: sentAt))
+        let token = String(repeating: "a1", count: 32)
+        #expect(keychain.items.map { String(decoding: $0, as: UTF8.self) }
+                == [#"{"deletion_sent_at":1790000000,"expires_at":1800000000,"token":"\#(token)"}"#])
+        // The session reads as it did.
+        #expect(try vault().session() == kept)
+        #expect(try vault().unconfirmedDeletion(of: kept) == sentAt)
+
+        // Settling it leaves the record as it was.
+        #expect(try vault().noteDeletion(of: kept, sentAt: nil))
+        #expect(try vault().unconfirmedDeletion(of: kept) == nil && keychain.items == [without])
+    }
+
+    /// Whole seconds are kept, and a deletion never seems to be older than it is.
+    @Test func roundsTheTimeOfADeletionUp() throws {
+        _ = try vault().replace(with: session("a1"))
+        try vault().noteDeletion(of: session("a1"), sentAt: Date(timeIntervalSince1970: 1_790_000_000.25))
+        #expect(try vault().unconfirmedDeletion(of: session("a1")) == Date(timeIntervalSince1970: 1_790_000_001))
+    }
+
+    @Test func losesTheNoteWithItsSession() throws {
+        let old = try session("a1"), new = try session("b2"), sentAt = Date(timeIntervalSince1970: 1_790_000_000)
+        _ = try vault().replace(with: old)
+        try vault().noteDeletion(of: old, sentAt: sentAt)
+        _ = try vault().replace(with: new)
+        #expect(try vault().unconfirmedDeletion(of: old) == nil && vault().unconfirmedDeletion(of: new) == nil)
+        // A late answer about the old one leaves the new one alone.
+        #expect(try !vault().noteDeletion(of: old, sentAt: sentAt))
+        #expect(try vault().session() == new && vault().unconfirmedDeletion(of: new) == nil)
+
+        try vault().noteDeletion(of: new, sentAt: sentAt)
+        try vault().remove(new)
+        #expect(keychain.items.isEmpty)
+    }
+
     @Test func saysWhenTheKeychainRefuses() throws {
         let locked = errSecInteractionNotAllowed
         _ = try vault().replace(with: session("a1"))
@@ -115,10 +159,15 @@ struct SessionVaultTests {
         #expect(throws: AccountError.keychain(locked)) { try vault().session() }
         #expect(throws: AccountError.keychain(locked)) { try vault().replace(with: session("b2")) }
         #expect(throws: AccountError.keychain(locked)) { try vault().remove(session("a1")) }
+        #expect(throws: AccountError.keychain(locked)) { try vault().unconfirmedDeletion(of: session("a1")) }
+        #expect(throws: AccountError.keychain(locked)) { try vault().noteDeletion(of: session("a1"), sentAt: Date()) }
         keychain.refuse(.copy, with: nil)
         for call in [SyntheticKeychain.Call.add, .update] {
             keychain.refuse(call, with: errSecNotAvailable)
             #expect(throws: AccountError.keychain(errSecNotAvailable)) { try vault().replace(with: session("b2")) }
+            #expect(throws: AccountError.keychain(errSecNotAvailable)) {
+                try vault().noteDeletion(of: session("a1"), sentAt: Date())
+            }
             keychain.refuse(call, with: nil)
         }
         keychain.refuse(.delete, with: errSecNotAvailable)

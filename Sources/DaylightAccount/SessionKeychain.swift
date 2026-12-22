@@ -67,13 +67,19 @@ struct SessionKeychain: Sendable {
 }
 
 /// Keeps this device's session at one coordinator: its token and when it
-/// expires. One lock orders every read and write, so ending one session
-/// never removes another that was kept meanwhile.
+/// expires, and whether deleting its account is still unconfirmed. That note
+/// is part of the session's record, so it lasts exactly as long as the
+/// session does here. One lock orders every read and write, so ending one
+/// session never removes another that was kept meanwhile.
 final class SessionVault: Sendable {
     private struct Record: Codable {
         let token: String
         let expiresAt: Int64
-        private enum CodingKeys: String, CodingKey { case token, expiresAt = "expires_at" }
+        /// Left out unless there is a deletion to confirm.
+        var deletionSentAt: Int64?
+        private enum CodingKeys: String, CodingKey {
+            case token, expiresAt = "expires_at", deletionSentAt = "deletion_sent_at"
+        }
     }
 
     /// Far more than a record needs.
@@ -91,35 +97,63 @@ final class SessionVault: Sendable {
     /// The session kept last, even if it has expired since, or nil if there
     /// is none. What can't be read as one counts as none.
     func session() throws -> AccountSession? {
-        try lock.withLock { try kept() }
+        try lock.withLock { try kept()?.session }
     }
 
     /// Keeps `session`, and returns another that it takes the place of.
     func replace(with session: AccountSession) throws -> AccountSession? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let data = try encoder.encode(Record(token: session.token.value,
-                                             expiresAt: Int64(session.expiresAt.timeIntervalSince1970)))
-        return try lock.withLock {
-            let replaced = try kept()
-            try keychain.write(data)
+        try lock.withLock {
+            let replaced = try kept()?.session
+            try write(session, deletionSentAt: nil)
             return replaced?.token == session.token ? nil : replaced
+        }
+    }
+
+    /// When the deletion of `session`'s account was sent, while nobody knows
+    /// what became of it. Nil if there is none, or `session` isn't kept.
+    func unconfirmedDeletion(of session: AccountSession) throws -> Date? {
+        try lock.withLock {
+            guard let kept = try kept(), kept.session.token == session.token else { return nil }
+            return kept.deletionSentAt
+        }
+    }
+
+    /// Notes that the deletion of `session`'s account is sent at `sentAt`,
+    /// or with nil that it is no longer unconfirmed. False if `session` isn't
+    /// kept, and then nothing is noted.
+    @discardableResult
+    func noteDeletion(of session: AccountSession, sentAt: Date?) throws -> Bool {
+        try lock.withLock {
+            guard let kept = try kept(), kept.session.token == session.token else { return false }
+            try write(kept.session, deletionSentAt: sentAt)
+            return true
         }
     }
 
     /// Forgets `session`. Another one kept since then stays.
     func remove(_ session: AccountSession) throws {
         try lock.withLock {
-            if let kept = try kept(), kept.token != session.token { return }
+            if let kept = try kept(), kept.session.token != session.token { return }
             try keychain.remove()
         }
     }
 
-    private func kept() throws -> AccountSession? {
+    private func write(_ session: AccountSession, deletionSentAt: Date?) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        // The next whole second, so that no time since then is overstated.
+        let sentAt = deletionSentAt.map { Int64($0.timeIntervalSince1970.rounded(.up)) }
+        try keychain.write(encoder.encode(Record(token: session.token.value,
+                                                 expiresAt: Int64(session.expiresAt.timeIntervalSince1970),
+                                                 deletionSentAt: sentAt)))
+    }
+
+    private func kept() throws -> (session: AccountSession, deletionSentAt: Date?)? {
         guard let data = try keychain.read(), data.count <= Self.largestRecord,
               let record = try? JSONDecoder().decode(Record.self, from: data), record.expiresAt > 0,
               let token = try? SessionToken(record.token) else { return nil }
-        return AccountSession(origin: origin, token: token,
-                              expiresAt: Date(timeIntervalSince1970: TimeInterval(record.expiresAt)))
+        return (AccountSession(origin: origin, token: token,
+                               expiresAt: Date(timeIntervalSince1970: TimeInterval(record.expiresAt))),
+                record.deletionSentAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
     }
 }
