@@ -16,9 +16,14 @@ public enum AccountError: Error, Equatable, Sendable {
     case signInRefused
     case httpStatus(Int)
     case transport(URLError.Code)
+    /// This device's Keychain refused, with this status. That is
+    /// `errSecInteractionNotAllowed` until this device is first unlocked
+    /// after it starts.
+    case keychain(OSStatus)
 }
 
-/// The coordinator's HTTPS origin, such as `https://daylight.example`.
+/// The coordinator's HTTPS origin, such as `https://daylight.example`,
+/// written one way: in lowercase, without the default port or a path.
 /// Cleartext is accepted only for a test coordinator on this device.
 public struct CoordinatorOrigin: Hashable, Sendable {
     public let url: URL
@@ -30,8 +35,11 @@ public struct CoordinatorOrigin: Hashable, Sendable {
               origin.user == nil, origin.password == nil, origin.query == nil, origin.fragment == nil,
               origin.percentEncodedPath.isEmpty || origin.percentEncodedPath == "/",
               (1...65535).contains(origin.port ?? 443) else { throw .invalidOrigin }
-        switch origin.scheme?.lowercased() {
-        case "https": break
+        origin.scheme = origin.scheme?.lowercased()
+        origin.percentEncodedHost = host.lowercased()
+        switch origin.scheme {
+        case "https":
+            if origin.port == 443 { origin.port = nil }
         case "http":
             guard host == "127.0.0.1", let port = origin.port, port >= 1024 else { throw .invalidOrigin }
         default:

@@ -10,6 +10,16 @@ struct OriginAndTokenTests {
         #expect(origin.endpoint("v1/hosts").path == "/v1/hosts")
     }
 
+    /// So that a session kept for one spelling is found for another.
+    @Test func writesEachOriginOneWay() throws {
+        let origin = try CoordinatorOrigin(URL(string: "https://daylight.example")!)
+        for text in ["HTTPS://Daylight.Example", "https://daylight.example:443/", "https://DAYLIGHT.example/"] {
+            #expect(try CoordinatorOrigin(URL(string: text)!) == origin)
+        }
+        #expect(origin.url.absoluteString == "https://daylight.example")
+        #expect(try CoordinatorOrigin(URL(string: "https://daylight.example:8443")!) != origin)
+    }
+
     @Test(arguments: ["http://daylight.example", "http://127.0.0.1:80", "http://localhost:8080",
                       "https://daylight.example/v1", "https://daylight.example?x=1", "https://user@daylight.example",
                       "https://daylight.example#top", "ftp://daylight.example", "https://daylight.example:0"])
