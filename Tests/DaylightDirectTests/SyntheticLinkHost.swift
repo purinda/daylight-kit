@@ -69,11 +69,17 @@ final class SyntheticLinkHost: @unchecked Sendable {
             return Message(kind: header[0], payload: payload)
         }
 
+        /// Closes the stream if the test's time runs out, so that a test
+        /// fails then and never waits for good.
         private func read(_ count: Int) async -> Data? {
-            await withCheckedContinuation { continuation in
-                control.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, _ in
-                    continuation.resume(returning: data?.count == count ? data : nil)
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    control.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, _ in
+                        continuation.resume(returning: data?.count == count ? data : nil)
+                    }
                 }
+            } onCancel: {
+                control.forceCancel()
             }
         }
 

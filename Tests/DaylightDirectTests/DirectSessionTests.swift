@@ -303,7 +303,7 @@ struct DirectSessionTests {
             #expect(await desk.peer.next() == Message(kind: 0x31, payload: Data([1, 2, 3, 4, 5, 6, 7, 8])))
             // Each of its own has another number.
             var numbers: Set<Data> = []
-            while numbers.count < 3 {
+            for _ in 0..<3 {
                 let ping = try #require(await desk.peer.nextOfAny())
                 #expect(ping.kind == 0x30 && ping.payload.count == 8 && numbers.insert(ping.payload).inserted)
             }
