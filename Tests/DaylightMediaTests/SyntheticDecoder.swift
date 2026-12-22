@@ -58,6 +58,7 @@ final class SyntheticDecoder: PictureDecoder, @unchecked Sendable {
     private let holds: Bool
     private let refuses: Set<UInt32>
     private let held = OSAllocatedUnfairLock(initialState: [Held]())
+    private let given = OSAllocatedUnfairLock(initialState: [EncodedPicture]())
 
     init(_ log: DecodingLog, holds: Bool = false, refuses: Set<UInt32> = []) {
         self.log = log
@@ -65,7 +66,11 @@ final class SyntheticDecoder: PictureDecoder, @unchecked Sendable {
         self.refuses = refuses
     }
 
+    /// Every picture it has been given.
+    var pictures: [EncodedPicture] { given.withLock(\.self) }
+
     func decode(_ picture: EncodedPicture, done: @escaping @Sendable (DecodedPicture?) -> Void) {
+        given.withLock { $0.append(picture) }
         log.add(.asked(picture.number))
         let held = Held(picture: picture, done: done)
         if holds { self.held.withLock { $0.append(held) } } else { answer(held) }

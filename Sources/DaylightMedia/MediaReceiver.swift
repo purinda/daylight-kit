@@ -3,68 +3,130 @@ import DaylightWire
 import Foundation
 import os
 
-/// Where datagrams come from: a session's ``MediaLink``, or a stand-in for
-/// it in tests.
-protocol DatagramSource: Sendable {
+/// How a session's media reaches this device, and how this device answers
+/// for it: a session's ``MediaLink``, or a stand-in for it in tests.
+protocol MediaTransport: Sendable {
     /// Passes on the next datagram, or nil once there are no more.
     func receiveDatagram(_ completion: @escaping @Sendable (Data?) -> Void)
+    /// Sends the Mac a message about the media, 1 to 1024 bytes.
+    @discardableResult
+    func send(_ message: Data) -> Bool
     /// Ends the desktop because its media can't go on.
     func fail()
 }
 
-extension MediaLink: DatagramSource {}
+extension MediaLink: MediaTransport {}
 
-/// Turns a session's datagrams into whole pictures.
+/// Turns a session's datagrams into pictures that can be shown.
 ///
-/// It asks for a datagram only once it has dealt with the last, and works on
-/// a queue of its own, because the session's must never wait. Sound and the
-/// Mac's messages about its media are not read yet, and nothing asks the Mac
-/// for a keyframe yet when one is needed.
+/// It puts the pictures together on a queue of its own, asking for a
+/// datagram only once it has dealt with the last, because the session's
+/// queue must never wait. The pictures are decoded on another, so that
+/// neither waits for the decoder. When the pictures stop, it asks the Mac
+/// for a keyframe, and in the end gives the desktop up: see
+/// ``VideoRecovery``. Sound and the Mac's own messages about its media are
+/// not read yet.
 final class MediaReceiver: SessionMedia, @unchecked Sendable {
     /// So many datagrams in a row that can't be read end the desktop.
     static let mostUnreadable = 256
 
-    private let source: any DatagramSource
-    private let show: @Sendable (EncodedPicture) -> Void
-    private let queue = DispatchQueue(label: "app.daylight.kit.media", qos: .userInteractive)
-    private let stopped = OSAllocatedUnfairLock(initialState: false)
-    // Both belong to `queue`.
-    private var pictures: PictureStream
-    private var unreadable = 0
-
-    /// `show` is given each picture in turn, on the receiver's own queue. No
-    /// more datagrams are taken until it returns.
-    init(codec: VideoCodec, from source: any DatagramSource, show: @escaping @Sendable (EncodedPicture) -> Void) {
-        pictures = PictureStream(codec: codec)
-        self.source = source
-        self.show = show
+    /// How long the receiver waits for each thing, and how it tells the
+    /// time. Only tests choose others.
+    struct Timing: Sendable {
+        /// Between looks at how the media is doing.
+        var check: Duration = .milliseconds(100)
+        var video = VideoRecovery.Timing()
+        var now: @Sendable () -> ContinuousClock.Instant = { .now }
     }
 
+    private struct Life {
+        var stopped = false
+        var checks: (any DispatchSourceTimer)?
+    }
+
+    private let link: any MediaTransport
+    private let timing: Timing
+    private let queue: DispatchQueue
+    private let decoding: DecodingQueue
+    private let recovery: VideoRecovery
+    private let life: OSAllocatedUnfairLock<Life>
+    // The rest belongs to `queue`.
+    private var pictures: PictureStream
+    private var unreadable = 0
+    /// The packets have made a whole picture.
+    private var passedAny = false
+
+    /// `show` is given each picture in turn, on the queue that decodes
+    /// them, and shouldn't keep it long. `decoder` is the system's unless a
+    /// test gives another.
+    init(codec: VideoCodec, over link: any MediaTransport, decoder: (any PictureDecoder)? = nil,
+         timing: Timing = Timing(), show: @escaping @Sendable (DecodedPicture) -> Void) {
+        let queue = DispatchQueue(label: "app.daylight.kit.media", qos: .userInteractive)
+        let life = OSAllocatedUnfairLock(uncheckedState: Life())
+        let now = timing.now
+        let recovery = VideoRecovery(timing: timing.video, at: now()) { [link] in link.send($0.bytes) }
+        pictures = PictureStream(codec: codec)
+        self.link = link
+        self.timing = timing
+        self.queue = queue
+        self.life = life
+        self.recovery = recovery
+        decoding = DecodingQueue(decoder: decoder ?? HardwareDecoder(codec: codec), show: show) { number in
+            queue.async {
+                guard !life.withLockUnchecked(\.stopped) else { return }
+                recovery.decodingHalted(at: number, now: now())
+            }
+        }
+    }
+
+    /// Only the first call does anything, and none does once stopped.
     func start() {
+        let checks = life.withLockUnchecked { life -> (any DispatchSourceTimer)? in
+            guard !life.stopped, life.checks == nil else { return nil }
+            life.checks = DispatchSource.makeTimerSource(queue: queue)
+            return life.checks
+        }
+        guard let checks else { return }
+        checks.schedule(deadline: .now() + timing.check.interval, repeating: timing.check.interval,
+                        leeway: .milliseconds(10))
+        checks.setEventHandler { [weak self] in self?.check() }
+        queue.async { [recovery, now = timing.now] in recovery.begin(at: now()) }
+        checks.resume()
         receiveNext()
     }
 
     func receive(_ message: Data) {}
 
     /// No picture is given out after this, except one already on its way.
+    /// It doesn't wait for the decoder.
     func stop() {
-        stopped.withLock { $0 = true }
+        let checks = life.withLockUnchecked { life in
+            life.stopped = true
+            defer { life.checks = nil }
+            return life.checks
+        }
+        checks?.cancel()
+        decoding.stop()
     }
 
+    private var isStopped: Bool { life.withLockUnchecked(\.stopped) }
+
     private func receiveNext() {
-        source.receiveDatagram { [weak self] datagram in
+        link.receiveDatagram { [weak self] datagram in
             guard let self else { return }
             queue.async { self.take(datagram) }
         }
     }
 
     private func take(_ datagram: Data?) {
-        guard !stopped.withLock(\.self) else { return }
-        guard let datagram, read(datagram) else {
-            stop()
-            return source.fail()
-        }
+        guard !isStopped else { return }
+        guard let datagram, read(datagram) else { return fail() }
         receiveNext()
+    }
+
+    private func fail() {
+        stop()
+        link.fail()
     }
 
     /// Returns false once too many in a row have been unreadable.
@@ -74,10 +136,32 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
             guard datagram.channel == .video else { return true }
             let ready = try pictures.receive(datagram.packet)
             unreadable = 0
-            for picture in ready where !stopped.withLock(\.self) { show(picture) }
+            for picture in ready {
+                passedAny = true
+                decoding.take(picture)
+            }
+            recovery.videoCame(newest: pictures.newest, needsKeyframe: pictures.needsKeyframe,
+                               passedAny: passedAny, at: timing.now())
         } catch {
             unreadable += 1
         }
         return unreadable < Self.mostUnreadable
+    }
+
+    /// Asks again for a keyframe that is still needed, and ends a desktop
+    /// whose pictures have stopped. That covers a Mac that has gone quiet,
+    /// since no picture comes from one.
+    private func check() {
+        guard !isStopped else { return }
+        let counts = decoding.counts
+        if !recovery.check(decoded: counts.decoded, awaitsKeyframe: counts.awaitsKeyframe, at: timing.now()) {
+            fail()
+        }
+    }
+}
+
+private extension Duration {
+    var interval: DispatchTimeInterval {
+        .nanoseconds(Int(self / .nanoseconds(1)))
     }
 }

@@ -1,0 +1,100 @@
+import Foundation
+import os
+@testable import DaylightMedia
+
+/// Stands in for a session's media link. It hands over what a test gives
+/// it, one datagram for each time it is asked, and keeps what the receiver
+/// tells the Mac.
+final class SyntheticTransport: MediaTransport {
+    private struct State {
+        var datagrams: [Data?] = []
+        var asking: (@Sendable (Data?) -> Void)?
+        var askedAhead = false
+        var sent: [Data] = []
+        var failures = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    /// The desktop was ended because its media couldn't go on.
+    let failures: AsyncStream<Void>
+    private let failing: AsyncStream<Void>.Continuation
+    /// What the Mac is told about the media, as it is told.
+    let messages: AsyncStream<Data>
+    private let sending: AsyncStream<Data>.Continuation
+
+    init() {
+        (failures, failing) = AsyncStream.makeStream()
+        (messages, sending) = AsyncStream.makeStream()
+    }
+
+    func receiveDatagram(_ completion: @escaping @Sendable (Data?) -> Void) {
+        state.withLock {
+            if $0.asking != nil { $0.askedAhead = true }
+            $0.asking = completion
+        }
+        handOver()
+    }
+
+    func send(_ message: Data) -> Bool {
+        state.withLock { $0.sent.append(message) }
+        sending.yield(message)
+        return true
+    }
+
+    func fail() {
+        state.withLock { $0.failures += 1 }
+        failing.yield()
+    }
+
+    func give(_ datagrams: [Data?]) {
+        state.withLock { $0.datagrams += datagrams }
+        handOver()
+    }
+
+    private func handOver() {
+        let next = state.withLock { state -> (@Sendable () -> Void)? in
+            guard let asking = state.asking, !state.datagrams.isEmpty else { return nil }
+            state.asking = nil
+            let datagram = state.datagrams.removeFirst()
+            return { asking(datagram) }
+        }
+        next?()
+    }
+
+    var isAsked: Bool { state.withLock { $0.asking != nil } }
+    var hasFailed: Bool { state.withLock { $0.failures > 0 } }
+
+    /// Returns once everything given has been read: the receiver asks for
+    /// the next datagram only when it has dealt with the last.
+    func drained() async {
+        while !state.withLock({ $0.asking != nil && $0.datagrams.isEmpty }) {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+    /// It was asked for one datagram before it had given another.
+    var wasAskedAhead: Bool { state.withLock(\.askedAhead) }
+    /// Everything the Mac has been told so far.
+    var sent: [Data] { state.withLock(\.sent) }
+
+    /// The next `count` things the Mac is told.
+    func nextMessages(_ count: Int) async -> [Data] {
+        await messages.prefix(count).reduce(into: []) { $0.append($1) }
+    }
+
+    /// How many times the desktop has been ended that nothing has waited
+    /// for.
+    func failed() async -> Int {
+        failing.finish()
+        return await failures.reduce(0) { count, _ in count + 1 }
+    }
+
+    /// A packet as it comes on the link: 1 for video, 2 for sound.
+    static func datagram(_ channel: UInt8, _ packet: Data) -> Data {
+        Data([1, channel, 0, 0, 0, 1, 0, 0, 0, 1]) + packet
+    }
+
+    /// The datagrams of a picture's packets, block by block.
+    static func datagrams(_ packets: [[Data]]) -> [Data?] {
+        packets.flatMap(\.self).map { datagram(1, $0) }
+    }
+}
