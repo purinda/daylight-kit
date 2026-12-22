@@ -77,7 +77,7 @@ struct PictureStream {
     }
 }
 
-private extension UInt32 {
+extension UInt32 {
     /// Whether this comes after `other` on a counter that wraps: that is,
     /// within the half of its range that follows.
     func isNewer(than other: UInt32) -> Bool {
