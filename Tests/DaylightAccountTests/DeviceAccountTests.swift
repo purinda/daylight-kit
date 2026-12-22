@@ -10,11 +10,12 @@ struct DeviceAccountTests {
     private static let day: TimeInterval = 24 * 60 * 60
     private let keychain = SyntheticKeychain()
 
-    private func account(_ stub: StubCoordinator) -> DeviceAccount {
+    private func account(_ stub: StubCoordinator,
+                         now: @escaping @Sendable () -> Date = { Self.start }) -> DeviceAccount {
         DeviceAccount(origin: stub.origin,
                       client: AccountSessionClient(origin: stub.origin, protocols: [StubProtocol.self],
                                                    retries: PauseRecorder().retries),
-                      vault: vault(stub.origin), now: { Self.start })
+                      vault: vault(stub.origin), now: now)
     }
 
     private func vault(_ origin: CoordinatorOrigin) -> SessionVault {
@@ -79,6 +80,17 @@ struct DeviceAccountTests {
         #expect(said(await stub.waitForRequests(3)) == ["POST exchange", "POST exchange", "DELETE session b2"])
     }
 
+    /// No coordinator should give one out twice, but ending it here would
+    /// end the sign-in.
+    @Test func neverEndsTheSessionItKeeps() async throws {
+        let stub = try StubCoordinator([])
+        let same = try session(stub, "a1")
+        stub.reply(with: [made(same), made(same), made(try session(stub, "b2")), .empty(204)])
+        for _ in 0..<3 { _ = try await account(stub).signIn(with: apple()) }
+        #expect(said(await stub.waitForRequests(4)).filter { $0.hasPrefix("DELETE") } == ["DELETE session a1"])
+        #expect(stub.requests.last?.method == "DELETE")
+    }
+
     @Test func aRefusedSignInChangesNothing() async throws {
         let stub = try StubCoordinator([.empty(400), .empty(503)])
         let kept = try session(stub, "a1")
@@ -121,6 +133,19 @@ struct DeviceAccountTests {
         gate.open()
         #expect(said(await stub.waitForRequests(2)) == ["POST exchange", "DELETE session a1"])
         #expect(try account.session() == nil && keychain.items.isEmpty)
+    }
+
+    @Test func endsASessionCancelledJustBeforeItIsKept() async throws {
+        let stub = try StubCoordinator([])
+        stub.reply(with: [made(try session(stub, "a1")), .empty(204)])
+        let account = account(stub) {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return Self.start
+        }
+        let apple = try apple()
+        await #expect(throws: CancellationError.self) { try await Task { try await account.signIn(with: apple) }.value }
+        #expect(said(await stub.waitForRequests(2)) == ["POST exchange", "DELETE session a1"])
+        #expect(keychain.items.isEmpty)
     }
 
     // MARK: The session

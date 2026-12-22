@@ -75,9 +75,9 @@ public final class DeviceAccount: Sendable {
         }
         let replaced: AccountSession?
         do {
-            try Task.checkCancellation()
             let lasts = made.expiresAt.timeIntervalSince(now())
             guard lasts > 0, lasts <= Self.longestSession else { throw AccountError.invalidResponse }
+            try Task.checkCancellation()
             replaced = try vault.replace(with: made)
         } catch {
             discard(made)
