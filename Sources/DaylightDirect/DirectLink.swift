@@ -1,0 +1,130 @@
+import Foundation
+import Network
+import os
+
+/// An open connection to a paired Mac, on which each end has proved that it
+/// is the other's pairing. It carries nothing until a session is launched
+/// over it. Letting go of it closes it.
+public final class DirectLink: @unchecked Sendable {
+    /// The most bytes one datagram carries, whichever end sends it.
+    static let longestDatagram = 1152
+
+    /// The stream for control messages. The host has welcomed this device on
+    /// it, and nothing else has been sent.
+    let control: NWConnection
+    private let group: NWConnectionGroup
+    private let datagrams: NWConnection
+    /// The group's own queue, where its streams are made.
+    private let queue: DispatchQueue
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    private struct State {
+        var closed = false
+        /// The spare stream was asked for. The host accepts only one.
+        var opened = false
+        var spare: NWConnection?
+    }
+
+    init(_ group: NWConnectionGroup, control: NWConnection, datagrams: NWConnection, queue: DispatchQueue) {
+        self.group = group
+        self.control = control
+        self.datagrams = datagrams
+        self.queue = queue
+    }
+
+    deinit { close() }
+
+    /// Closes the connection and everything on it. The host learns at once.
+    func close() {
+        let spare = state.withLock { state in
+            state.closed = true
+            defer { state.spare = nil }
+            return state.spare
+        }
+        spare?.forceCancel()
+        datagrams.forceCancel()
+        control.forceCancel()
+        group.cancel()
+    }
+
+    /// Passes on the next datagram, or nil once this device has closed the
+    /// link. Ask again for the one after it: the system drops those nobody
+    /// asks for in time. When the host closes the link, only the control
+    /// stream says so at once. This may wait half a minute longer.
+    func receiveDatagram(_ completion: @escaping @Sendable (Data?) -> Void) {
+        datagrams.receiveMessage { data, _, _, _ in completion(data) }
+    }
+
+    /// Opens the spare stream, for whoever shares this link, and starts it
+    /// on `queue`. A link has one, and this opens it once: after a failure or
+    /// a cancellation, another needs a new link. It ends with the link.
+    func openStream(on queue: DispatchQueue,
+                    timeout: Duration = .seconds(5)) async throws(LinkOpening.Failure) -> NWConnection {
+        guard !Task.isCancelled else { throw .cancelled }
+        let made = await withCheckedContinuation { continuation in
+            // Only on the group's queue does it make a stream.
+            self.queue.async { [self] in
+                continuation.resume(returning: state.withLock { state -> NWConnection? in
+                    guard !state.closed, !state.opened else { return nil }
+                    state.opened = true
+                    state.spare = group.extract()
+                    return state.spare
+                })
+            }
+        }
+        guard let made else { throw .network }
+        let opening = StreamOpening(made, queue)
+        let outcome = await withTaskCancellationHandler {
+            await withCheckedContinuation { opening.start(timeout, $0) }
+        } onCancel: {
+            opening.cancel()
+        }
+        return try outcome.get()
+    }
+}
+
+/// Starts one stream of an open connection and waits until it can be used.
+private final class StreamOpening: @unchecked Sendable {
+    typealias Outcome = Result<NWConnection, LinkOpening.Failure>
+
+    private let stream: NWConnection
+    private let queue: DispatchQueue
+    // Everything below belongs to `queue`.
+    private var continuation: CheckedContinuation<Outcome, Never>?
+    private var outcome: Outcome?
+
+    init(_ stream: NWConnection, _ queue: DispatchQueue) {
+        self.stream = stream
+        self.queue = queue
+    }
+
+    func start(_ timeout: Duration, _ continuation: CheckedContinuation<Outcome, Never>) {
+        queue.async { [self] in
+            if let outcome { return continuation.resume(returning: outcome) }
+            self.continuation = continuation
+            stream.stateUpdateHandler = { [self] state in
+                switch state {
+                case .ready: finish(.success(stream))
+                case .failed, .cancelled: finish(.failure(.network))
+                // Only the timeout ends a wait, as for the link itself.
+                default: break
+                }
+            }
+            queue.after(timeout) { [weak self] in self?.finish(.failure(.timedOut)) }
+            stream.start(queue: queue)
+        }
+    }
+
+    func cancel() {
+        queue.async { [self] in finish(.failure(.cancelled)) }
+    }
+
+    private func finish(_ result: Outcome) {
+        guard outcome == nil else { return }
+        outcome = result
+        stream.stateUpdateHandler = nil
+        if case .failure = result { stream.forceCancel() }
+        continuation?.resume(returning: result)
+        continuation = nil
+    }
+}
