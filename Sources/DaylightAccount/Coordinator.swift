@@ -14,6 +14,12 @@ public enum AccountError: Error, Equatable, Sendable {
     /// The coordinator refused the sign-in: its nonce was used or too old,
     /// or Apple didn't confirm the code. Start again with a new nonce.
     case signInRefused
+    /// The person confirmed deleting the account with a different Apple
+    /// Account, so nothing was deleted.
+    case differentAppleAccount
+    /// The coordinator no longer accepts this device's session, or this
+    /// device no longer keeps it.
+    case notSignedIn
     case httpStatus(Int)
     case transport(URLError.Code)
     /// This device's Keychain refused, with this status. That is
@@ -85,6 +91,8 @@ final class CoordinatorTransport: Sendable {
     struct Reply: Sendable {
         let status: Int
         let body: Data
+        /// When it was sent, by the sender's clock.
+        var date: Date?
     }
 
     /// A status the caller did not accept, with the server's retry hint.
@@ -140,7 +148,9 @@ final class CoordinatorTransport: Sendable {
                 if http.statusCode == 401 { onUnauthorized() }
                 throw Refusal(status: http.statusCode, retryAfter: Self.retryAfter(http))
             }
-            guard http.statusCode == 200 || http.statusCode == 202 else { return Reply(status: http.statusCode, body: Data()) }
+            let date = Self.date(http)
+            guard http.statusCode == 200 || http.statusCode == 202
+            else { return Reply(status: http.statusCode, body: Data(), date: date) }
             let encoding = http.value(forHTTPHeaderField: "Content-Encoding")?.lowercased()
             guard http.mimeType == "application/json", encoding == nil || encoding == "identity"
             else { throw AccountError.invalidResponse }
@@ -153,7 +163,7 @@ final class CoordinatorTransport: Sendable {
             // A receipt names a request the directory has queued, and only
             // its id withdraws it, so a cancelled task still returns one.
             if http.statusCode != 202 { try Task.checkCancellation() }
-            return Reply(status: http.statusCode, body: body)
+            return Reply(status: http.statusCode, body: body, date: date)
         } catch let failure as AccountError {
             throw failure
         } catch let refusal as Refusal {
@@ -177,6 +187,16 @@ final class CoordinatorTransport: Sendable {
               (1...5).contains(value.utf8.count), value.utf8.allSatisfy({ (48...57).contains($0) }),
               let seconds = Int(value), seconds <= 86_400 else { return nil }
         return .seconds(seconds)
+    }
+
+    // Only the form that every current server sends.
+    private static func date(_ response: HTTPURLResponse) -> Date? {
+        guard let value = response.value(forHTTPHeaderField: "Date") else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .gmt
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return formatter.date(from: value)
     }
 }
 

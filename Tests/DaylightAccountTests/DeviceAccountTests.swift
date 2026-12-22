@@ -143,11 +143,11 @@ struct DeviceAccountTests {
         let stub = try StubCoordinator([])
         let kept = try session(stub, "a1"), account = account(stub)
         let end = Int(kept.expiresAt.timeIntervalSince1970)
-        stub.reply(with: [.json(200, #"{"expires_at":\#(end)}"#), .empty(401), .empty(503),
+        stub.reply(with: [.json(200, #"{"expires_at":\#(end)}"#), .empty(401), .empty(404),
                           .json(200, #"{"expires_at":\#(end + 1)}"#)])
         #expect(try await account.accepts(kept))
         #expect(try await !account.accepts(kept))
-        await #expect(throws: AccountError.httpStatus(503)) { try await account.accepts(kept) }
+        await #expect(throws: AccountError.httpStatus(404)) { try await account.accepts(kept) }
         await #expect(throws: AccountError.invalidResponse) { try await account.accepts(kept) }
         #expect(said(stub.requests) == Array(repeating: "GET session a1", count: 4))
         // It needn't ask about one that has expired.

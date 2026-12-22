@@ -48,11 +48,8 @@ public final class DeviceAccount: Sendable {
     /// be asked, as when this device is offline. Nothing changes here.
     public func accepts(_ session: AccountSession) async throws -> Bool {
         guard session.origin == origin else { throw AccountError.invalidOrigin }
-        guard !session.hasExpired(at: now()), let expiry = try await client.expiry(of: session.token)
-        else { return false }
-        // A session's end never moves, so this would be another session's.
-        guard expiry == session.expiresAt else { throw AccountError.invalidResponse }
-        return true
+        guard !session.hasExpired(at: now()) else { return false }
+        return try await client.standing(of: session) == .accepted
     }
 
     /// Asks for a nonce, for showing Apple's sheet once.

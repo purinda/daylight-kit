@@ -1,7 +1,8 @@
 import Foundation
 
 /// The coordinator's account routes: starts, checks and ends this device's
-/// session. Only ending one is tried again if it fails.
+/// session, and deletes its account. What spends a code from Apple's sheet
+/// is sent only once.
 public final class AccountSessionClient: Sendable {
     static let maximumBytes = 8 * 1024
     /// For a request that makes the coordinator ask Apple, which it may do
@@ -48,10 +49,7 @@ public final class AccountSessionClient: Sendable {
     /// Redeems what Apple's sheet gave back for a new session. That spends
     /// it whatever the outcome, so it can't be tried again.
     func signIn(with apple: AppleSignIn) async throws -> AccountSession {
-        var request = URLRequest(url: origin.endpoint("v1/auth/apple/native/exchange"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["nonce": apple.nonce.value, "code": apple.code])
+        let request = try Self.request(origin.endpoint("v1/auth/apple/native/exchange"), redeeming: apple)
         do {
             let reply = try await patientTransport.send(request, token: nil, accepting: [200])
             guard let issued = try? JSONDecoder().decode(Issued.self, from: reply.body), issued.expiresAt > 0,
@@ -65,18 +63,81 @@ public final class AccountSessionClient: Sendable {
         }
     }
 
-    /// When the session expires while the coordinator accepts it, or nil
-    /// once the coordinator refuses it.
-    public func expiry(of token: SessionToken) async throws -> Date? {
-        do {
-            let reply = try await transport.send(URLRequest(url: sessionURL), token: token, accepting: [200, 401])
-            guard reply.status == 200 else { return nil }
-            guard let current = try? JSONDecoder().decode(Current.self, from: reply.body), current.expiresAt > 0
+    /// What the coordinator says about a session.
+    enum Standing: Equatable, Sendable {
+        case accepted
+        /// Refused, at this time by the coordinator's own clock if it told.
+        case refused(Date?)
+    }
+
+    /// Whether the coordinator accepts `session`, asked again a few times if
+    /// it can't be reached.
+    func standing(of session: AccountSession) async throws -> Standing {
+        try await retries.run {
+            let reply = try await transport.send(URLRequest(url: sessionURL), token: session.token,
+                                                 accepting: [200, 401])
+            guard reply.status == 200 else { return .refused(reply.date) }
+            // A session's end never moves, so this would be another session's.
+            guard let current = try? JSONDecoder().decode(Current.self, from: reply.body),
+                  TimeInterval(current.expiresAt) == session.expiresAt.timeIntervalSince1970
             else { throw AccountError.invalidResponse }
-            return Date(timeIntervalSince1970: TimeInterval(current.expiresAt))
-        } catch {
-            throw CoordinatorTransport.surfaced(error)
+            return .accepted
         }
+    }
+
+    /// What is known once a deletion has been sent.
+    enum DeletionAnswer: Equatable, Sendable {
+        /// The account is gone, with every session on it.
+        case deleted
+        /// Nothing was deleted by this request, for this reason.
+        case refused(AccountError)
+        /// The account may be gone, or may still be about to go.
+        case unclear
+    }
+
+    /// Asks once to delete the account that `session` is signed in to, as
+    /// `apple` confirms. That spends `apple` whatever the outcome.
+    func deleteAccount(of session: AccountSession, confirmedBy apple: AppleSignIn) async -> DeletionAnswer {
+        do {
+            let request = try Self.request(origin.endpoint("v1/auth/account/delete"), redeeming: apple)
+            _ = try await patientTransport.send(request, token: session.token, accepting: [204])
+            return .deleted
+        } catch let refusal as CoordinatorTransport.Refusal {
+            switch refusal.status {
+            case 400: return .refused(.signInRefused)
+            case 401: return .refused(.notSignedIn)
+            case 403: return .refused(.differentAppleAccount)
+            // Refused by the coordinator before it deletes anything, or by a
+            // proxy that didn't pass it on, as when there are too many.
+            case 402..<500: return .refused(.httpStatus(refusal.status))
+            // A proxy says 502 or 504 when it loses the coordinator or stops
+            // waiting for it, and the deletion goes on. The coordinator's own
+            // 503 means that the account is still there, but a gateway in
+            // front of it can answer 503 too, and nothing tells them apart.
+            default: return .unclear
+            }
+        } catch AccountError.transport(let code) where Self.neverSent.contains(code) {
+            return .refused(.transport(code))
+        } catch {
+            return .unclear
+        }
+    }
+
+    /// Failures from before there is a connection to send anything on.
+    private static let neverSent: Set<URLError.Code> = [
+        .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .dataNotAllowed,
+        .internationalRoamingOff, .callIsActive, .appTransportSecurityRequiresSecureConnection,
+        .serverCertificateHasBadDate, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+        .serverCertificateNotYetValid,
+    ]
+
+    /// A request that spends what Apple's sheet gave back.
+    private static func request(_ url: URL, redeeming apple: AppleSignIn) throws -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["nonce": apple.nonce.value, "code": apple.code])
+        return request
     }
 
     /// Ends the session. A session the coordinator no longer accepts has
