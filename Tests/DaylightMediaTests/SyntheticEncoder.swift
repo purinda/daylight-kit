@@ -13,7 +13,11 @@ import VideoToolbox
 /// Each picture is one shade of grey, so a test can tell which picture a
 /// decoder gave back. A `busy` one has noise over a third of it, which makes
 /// it as large as a Mac's desktop can be.
-final class SyntheticEncoder {
+///
+/// It works on a thread of its own, and a test gives its thread up while it
+/// waits. The simulator's HEVC encoder needs one of the threads that tests
+/// run on, and stops for good when tests that wait for it hold them all.
+final class SyntheticEncoder: @unchecked Sendable {
     struct Failure: Error, CustomStringConvertible {
         let step: String
         let status: OSStatus
@@ -23,14 +27,33 @@ final class SyntheticEncoder {
     let codec: VideoCodec
     let width: Int
     let height: Int
+    /// The encoder's thread. Only it touches the session and what changes.
+    private let queue: DispatchQueue
     private let session: VTCompressionSession
     private var count = 0
     private var noise = SeededGenerator(7)
 
-    init(_ codec: VideoCodec, width: Int = 640, height: Int = 360, kbps: Int = 4_000) throws {
+    /// A session on its way to or from the encoder's thread.
+    private struct Session: @unchecked Sendable {
+        let value: VTCompressionSession
+    }
+
+    init(_ codec: VideoCodec, width: Int = 640, height: Int = 360, kbps: Int = 4_000) async throws {
         self.codec = codec
         self.width = width
         self.height = height
+        let queue = DispatchQueue(label: "app.daylight.kit.tests.encoder")
+        self.queue = queue
+        let made: Session = try await withCheckedThrowingContinuation { done in
+            queue.async {
+                done.resume(with: Result { Session(value: try Self.session(codec, width, height, kbps: kbps)) })
+            }
+        }
+        session = made.value
+    }
+
+    private static func session(_ codec: VideoCodec, _ width: Int, _ height: Int,
+                                kbps: Int) throws -> VTCompressionSession {
         var session: VTCompressionSession?
         let status = VTCompressionSessionCreate(
             allocator: nil, width: Int32(width), height: Int32(height),
@@ -38,7 +61,6 @@ final class SyntheticEncoder {
             imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
             compressionSessionOut: &session)
         guard status == noErr, let session else { throw Failure(step: "Making an encoder", status: status) }
-        self.session = session
         // As a Mac sends them: at once, each needing only those before it.
         for (key, value) in [(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue as CFTypeRef),
                              (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
@@ -48,9 +70,13 @@ final class SyntheticEncoder {
             let status = VTSessionSetProperty(session, key: key, value: value)
             guard status == noErr else { throw Failure(step: "Setting \(key)", status: status) }
         }
+        return session
     }
 
-    deinit { VTCompressionSessionInvalidate(session) }
+    deinit {
+        let session = Session(value: session)
+        queue.async { VTCompressionSessionInvalidate(session.value) }
+    }
 
     /// The shade of grey that tests give picture `index`. No two that follow
     /// each other are alike.
@@ -60,7 +86,15 @@ final class SyntheticEncoder {
 
     /// The next picture, compressed, as a stream of NAL units each after a
     /// start code. A keyframe begins with its parameter sets.
-    func picture(shade: UInt8, isKeyframe: Bool, busy: Bool = false) throws -> Data {
+    func picture(shade: UInt8, isKeyframe: Bool, busy: Bool = false) async throws -> Data {
+        try await withCheckedThrowingContinuation { done in
+            queue.async {
+                done.resume(with: Result { try self.compress(shade: shade, isKeyframe: isKeyframe, busy: busy) })
+            }
+        }
+    }
+
+    private func compress(shade: UInt8, isKeyframe: Bool, busy: Bool) throws -> Data {
         let pixels = try pixels(shade: shade, busy: busy)
         let time = CMTime(value: Int64(count), timescale: 60)
         count += 1

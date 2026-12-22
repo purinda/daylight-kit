@@ -15,25 +15,27 @@ import VideoToolbox
         private var number: UInt32 = 1
         private var index = 0
 
-        init(_ codec: VideoCodec, width: Int = 640, height: Int = 360) throws {
-            encoder = try SyntheticEncoder(codec, width: width, height: height)
+        init(_ codec: VideoCodec, width: Int = 640, height: Int = 360) async throws {
+            encoder = try await SyntheticEncoder(codec, width: width, height: height)
         }
 
         /// The next picture, and the grey it is.
-        mutating func next(isKeyframe: Bool = false) throws -> (picture: EncodedPicture, shade: Int) {
+        mutating func next(isKeyframe: Bool = false) async throws -> (picture: EncodedPicture, shade: Int) {
             defer {
                 number &+= 1
                 index += 1
             }
             let shade = SyntheticEncoder.shade(index)
-            let bytes = try encoder.picture(shade: shade, isKeyframe: isKeyframe)
+            let bytes = try await encoder.picture(shade: shade, isKeyframe: isKeyframe)
             return (EncodedPicture(bytes: bytes, number: number, isKeyframe: isKeyframe, ticks: number &* 1500),
                     Int(shade))
         }
 
         /// A keyframe and then `count` pictures that follow it.
-        mutating func run(_ count: Int) throws -> [(picture: EncodedPicture, shade: Int)] {
-            try [next(isKeyframe: true)] + (0..<count).map { _ in try next() }
+        mutating func run(_ count: Int) async throws -> [(picture: EncodedPicture, shade: Int)] {
+            var pictures = [try await next(isKeyframe: true)]
+            for _ in 0..<count { pictures.append(try await next()) }
+            return pictures
         }
     }
 
@@ -60,8 +62,8 @@ import VideoToolbox
     }
 
     @Test(arguments: VideoCodec.allCases) func decodesPicturesInTheOrderGiven(_ codec: VideoCodec) async throws {
-        var source = try Source(codec)
-        let given = try source.run(30)
+        var source = try await Source(codec)
+        let given = try await source.run(30)
         let decoder = HardwareDecoder(codec: codec)
         let answers = await decode(decoder, given.map(\.picture))
         for (answer, given) in zip(answers, given) { #expect(isPicture(answer, given)) }
@@ -69,8 +71,8 @@ import VideoToolbox
     }
 
     @Test(arguments: VideoCodec.allCases) func waitsForAKeyframe(_ codec: VideoCodec) async throws {
-        var source = try Source(codec)
-        let given = try source.run(2)
+        var source = try await Source(codec)
+        let given = try await source.run(2)
         let decoder = HardwareDecoder(codec: codec)
         #expect(await decode(decoder, given[1].picture) == nil)
         #expect(await decode(decoder, given[2].picture) == nil)
@@ -81,8 +83,8 @@ import VideoToolbox
     /// A Mac's pictures can change size, or anything else that their
     /// parameter sets say, at a keyframe.
     @Test(arguments: VideoCodec.allCases) func setsItselfUpAgainWhenThePicturesChange(_ codec: VideoCodec) async throws {
-        var small = try Source(codec), large = try Source(codec, width: 1280, height: 720)
-        let before = try small.run(5), changed = try large.run(5), back = try small.run(5)
+        var small = try await Source(codec), large = try await Source(codec, width: 1280, height: 720)
+        let before = try await small.run(5), changed = try await large.run(5), back = try await small.run(5)
         let decoder = HardwareDecoder(codec: codec)
         // All at once, so some of each kind are still being decoded when
         // the next kind comes.
@@ -94,8 +96,8 @@ import VideoToolbox
 
     /// Only a keyframe sets the decoder up, whatever a picture brings.
     @Test(arguments: VideoCodec.allCases) func refusesOtherPicturesThatChange(_ codec: VideoCodec) async throws {
-        var small = try Source(codec), large = try Source(codec, width: 1280, height: 720)
-        let before = try small.run(2), changed = try large.run(1)
+        var small = try await Source(codec), large = try await Source(codec, width: 1280, height: 720)
+        let before = try await small.run(2), changed = try await large.run(1)
         let decoder = HardwareDecoder(codec: codec)
         _ = await decode(decoder, before.map(\.picture))
         // The sets of one kind of picture, before a picture of another kind that isn't a keyframe.
@@ -109,8 +111,8 @@ import VideoToolbox
     }
 
     @Test(arguments: VideoCodec.allCases) func refusesPicturesLargerThanALaunchAllows(_ codec: VideoCodec) async throws {
-        var source = try Source(codec)
-        let given = try source.run(0)
+        var source = try await Source(codec)
+        let given = try await source.run(0)
         #expect(await decode(HardwareDecoder(codec: codec, sides: 2...639), given[0].picture) == nil)
         #expect(await decode(HardwareDecoder(codec: codec, sides: 2...359), given[0].picture) == nil)
         #expect(await decode(HardwareDecoder(codec: codec, sides: 641...4096), given[0].picture) == nil)
@@ -119,8 +121,8 @@ import VideoToolbox
 
     /// What the decoder is told to do once it has failed.
     @Test(arguments: VideoCodec.allCases) func isSetUpAgainAfterAPictureItCannotDecode(_ codec: VideoCodec) async throws {
-        var source = try Source(codec)
-        let given = try source.run(3) + source.run(1)
+        var source = try await Source(codec)
+        let given = try await source.run(3) + source.run(1)
         let decoder = HardwareDecoder(codec: codec)
         for given in given[..<2] { #expect(isPicture(await decode(decoder, given.picture), given)) }
         // Half of a picture, which no decoder makes anything of.
@@ -137,8 +139,8 @@ import VideoToolbox
     /// iOS takes the hardware from an app in the background. What was
     /// asked of the decoder then fails, as does all it is asked afterwards.
     @Test(arguments: VideoCodec.allCases) func isSetUpAgainAfterTheSystemTakesItAway(_ codec: VideoCodec) async throws {
-        var source = try Source(codec)
-        let given = try source.run(2) + source.run(1)
+        var source = try await Source(codec)
+        let given = try await source.run(2) + source.run(1)
         let decoder = HardwareDecoder(codec: codec)
         #expect(isPicture(await decode(decoder, given[0].picture), given[0]))
         VTDecompressionSessionInvalidate(try #require(decoder.session))
@@ -150,8 +152,8 @@ import VideoToolbox
 
     /// A keyframe needn't repeat the sets that an earlier one brought.
     @Test(arguments: VideoCodec.allCases) func remembersAnEarlierKeyframesSets(_ codec: VideoCodec) async throws {
-        var source = try Source(codec)
-        let given = try source.run(1) + source.run(1)
+        var source = try await Source(codec)
+        let given = try await source.run(1) + source.run(1)
         let decoder = HardwareDecoder(codec: codec)
         // The second keyframe without its sets, which are those of the first.
         let contents = try #require(PictureContents(given[2].picture.bytes, codec))
@@ -185,8 +187,8 @@ import VideoToolbox
 
     /// Whoever lets go of a decoder still hears about each picture it had.
     @Test(arguments: VideoCodec.allCases) func answersForEveryPictureWhenLetGoOf(_ codec: VideoCodec) async throws {
-        var source = try Source(codec)
-        let given = try source.run(10)
+        var source = try await Source(codec)
+        let given = try await source.run(10)
         let (answers, answering) = AsyncStream.makeStream(of: Void.self)
         do {
             let decoder = HardwareDecoder(codec: codec)
