@@ -24,8 +24,6 @@ struct SessionVaultTests {
         #expect(try vault().replace(with: first) == nil)
         #expect(try vault().session() == first)
         #expect(try vault().replace(with: second) == first)
-        // It doesn't take its own place, or the caller would end it.
-        #expect(try vault().replace(with: second) == nil)
         #expect(try vault().session() == second)
         #expect(keychain.items.count == 1)
 
@@ -50,6 +48,13 @@ struct SessionVaultTests {
             }
         }
         #expect(keychain.recorded.map(\.call).filter { $0 != .copy } == [.add, .add, .update])
+    }
+
+    /// The caller ends what was replaced, which must never be what is kept.
+    @Test func neverSaysASessionReplacedItself() throws {
+        #expect(try vault().replace(with: session("a1")) == nil)
+        #expect(try vault().replace(with: session("a1")) == nil)
+        #expect(try vault().session() == session("a1"))
     }
 
     @Test func keepsOnlyTheTokenAndWhenItExpires() throws {
