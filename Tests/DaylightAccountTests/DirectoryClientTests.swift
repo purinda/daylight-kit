@@ -9,7 +9,7 @@ struct DirectoryClientTests {
     private func client(_ stub: StubCoordinator, pauses: PauseRecorder = PauseRecorder(),
                         onUnauthorized: @escaping @Sendable () -> Void = {}) -> DirectoryClient {
         DirectoryClient(origin: stub.origin, token: validToken, protocols: [StubProtocol.self],
-                        pause: pauses.pause, random: { 0.5 }, onUnauthorized: onUnauthorized)
+                        retries: pauses.retries, onUnauthorized: onUnauthorized)
     }
 
     @Test func listsHostsWithTheBearerTokenAndNoCookiesOrCache() async throws {

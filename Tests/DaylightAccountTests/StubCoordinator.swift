@@ -181,8 +181,8 @@ final class Gate: Sendable {
 final class PauseRecorder: Sendable {
     private let delays = OSAllocatedUnfairLock(initialState: [Duration]())
     var recorded: [Duration] { delays.withLock { $0 } }
-    var pause: @Sendable (Duration) async throws -> Void {
-        { [delays] delay in delays.withLock { $0.append(delay) } }
+    var retries: Retries {
+        Retries(pause: { [delays] delay in delays.withLock { $0.append(delay) } }, random: { 0.5 })
     }
 }
 

@@ -245,6 +245,30 @@ struct RetryPolicy: Sendable {
     ]
 }
 
+/// Repeats a request that a person is waiting on, as its policy allows.
+struct Retries: Sendable {
+    var policy = RetryPolicy.interactive
+    /// Tests supply a clock. Neither this nor `random` changes any check.
+    var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    var random: @Sendable () -> Double = { Double.random(in: 0...1) }
+
+    /// Runs `request` until it succeeds or repeating it can't help.
+    func run<Value>(_ request: () async throws -> Value) async throws -> Value {
+        var attempt = 1
+        while true {
+            do {
+                return try await request()
+            } catch {
+                guard attempt < policy.attempts,
+                      let delay = policy.delay(after: error, attempt: attempt, random: random())
+                else { throw CoordinatorTransport.surfaced(error) }
+                try await pause(delay)
+                attempt += 1
+            }
+        }
+    }
+}
+
 /// Gives one exchange's outcome to its caller or, if the caller was cancelled
 /// first, back to the exchange to undo. One lock decides which, so an outcome
 /// is either returned or undone, never both and never neither.
@@ -260,6 +284,26 @@ final class Handoff<Value: Sendable>: Sendable {
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State.pending(nil))
+
+    /// Runs `exchange` apart from its caller. Cancelling a request doesn't
+    /// unsend it, and would lose what the coordinator may have made for it.
+    /// So a cancelled caller returns at once, and `undo` gets what the
+    /// exchange still brings.
+    static func run(_ exchange: @escaping @Sendable () async throws -> Value,
+                    undo: @escaping @Sendable (Value) async -> Void) async throws -> Value {
+        try Task.checkCancellation()
+        let handoff = Handoff()
+        Task {
+            let outcome: Result<Value, Error>
+            do { outcome = .success(try await exchange()) } catch { outcome = .failure(error) }
+            if handoff.deliver(outcome), case .success(let value) = outcome { await undo(value) }
+        }
+        return try await withTaskCancellationHandler {
+            try await handoff.value()
+        } onCancel: {
+            handoff.abandon()
+        }
+    }
 
     /// The caller waits here once.
     func value() async throws -> Value {

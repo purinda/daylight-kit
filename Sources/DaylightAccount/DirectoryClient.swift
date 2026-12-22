@@ -61,26 +61,22 @@ public final class DirectoryClient: Sendable {
     private let token: SessionToken
     private let onUnauthorized: @Sendable () -> Void
     private let transport: CoordinatorTransport
-    private let pause: @Sendable (Duration) async throws -> Void
-    private let random: @Sendable () -> Double
+    private let retries: Retries
 
     /// `onUnauthorized` runs when the coordinator refuses the session, so the
     /// app can ask the person to sign in again.
     public convenience init(origin: CoordinatorOrigin, token: SessionToken,
                             onUnauthorized: @escaping @Sendable () -> Void = {}) {
-        self.init(origin: origin, token: token, protocols: [], pause: { try await Task.sleep(for: $0) },
-                  random: { Double.random(in: 0...1) }, onUnauthorized: onUnauthorized)
+        self.init(origin: origin, token: token, protocols: [], retries: Retries(), onUnauthorized: onUnauthorized)
     }
 
     /// Tests supply URL protocols and a clock. Neither changes any check.
-    init(origin: CoordinatorOrigin, token: SessionToken, protocols: [AnyClass],
-         pause: @escaping @Sendable (Duration) async throws -> Void, random: @escaping @Sendable () -> Double,
+    init(origin: CoordinatorOrigin, token: SessionToken, protocols: [AnyClass], retries: Retries,
          onUnauthorized: @escaping @Sendable () -> Void = {}) {
         endpoint = origin.endpoint("v1/hosts")
         self.token = token
         self.onUnauthorized = onUnauthorized
-        self.pause = pause
-        self.random = random
+        self.retries = retries
         transport = CoordinatorTransport(requestTimeout: 5, resourceTimeout: 8, maximumBytes: Self.maximumBytes,
                                          protocols: protocols)
     }
@@ -113,7 +109,7 @@ public final class DirectoryClient: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         request.httpBody = try encoder.encode(["request": payload.base64EncodedString()])
-        return try await retrying { try await self.queue(request, for: host) }
+        return try await retries.run { try await queue(request, for: host) }
     }
 
     /// Withdraws a request this device sent. A host that already collected it
@@ -124,56 +120,24 @@ public final class DirectoryClient: Sendable {
         guard AccountHost.valid(id: id) else { throw AccountError.invalidRequest }
         var request = URLRequest(url: requestsURL(for: host).appending(path: id.uuidString.lowercased()))
         request.httpMethod = "DELETE"
-        _ = try await retrying {
-            try await self.transport.send(request, token: self.token, accepting: [204],
-                                          onUnauthorized: self.onUnauthorized)
+        _ = try await retries.run {
+            try await transport.send(request, token: token, accepting: [204], onUnauthorized: onUnauthorized)
         }
     }
 
-    /// One attempt to queue a request. Cancelling the exchange would not
-    /// unsend a POST the directory may already have queued, and would lose
-    /// the id that withdraws it, so the exchange runs apart from its caller.
+    /// One attempt to queue a request, which only its receipt's id withdraws.
     private func queue(_ request: URLRequest, for host: UUID) async throws -> ConnectionRequestReceipt {
-        try Task.checkCancellation()
-        let handoff = Handoff<ConnectionRequestReceipt>()
-        Task { [self] in
-            let result: Result<ConnectionRequestReceipt, Error>
-            do {
-                let reply = try await transport.send(request, token: token, accepting: [202],
-                                                     onUnauthorized: onUnauthorized)
-                result = .success(try Self.decodeReceipt(reply.body))
-            } catch {
-                result = .failure(error)
-            }
-            if handoff.deliver(result), case .success(let receipt) = result {
-                try? await cancelConnectionRequest(receipt.id, to: host)
-            }
-        }
-        return try await withTaskCancellationHandler {
-            try await handoff.value()
-        } onCancel: {
-            handoff.abandon()
+        try await Handoff.run { [self] in
+            let reply = try await transport.send(request, token: token, accepting: [202],
+                                                 onUnauthorized: onUnauthorized)
+            return try Self.decodeReceipt(reply.body)
+        } undo: { [self] receipt in
+            try? await cancelConnectionRequest(receipt.id, to: host)
         }
     }
 
     private func requestsURL(for host: UUID) -> URL {
         endpoint.appending(path: host.uuidString.lowercased()).appending(path: "requests")
-    }
-
-    private func retrying<T>(_ operation: () async throws -> T) async throws -> T {
-        let policy = RetryPolicy.interactive
-        var attempt = 1
-        while true {
-            do {
-                return try await operation()
-            } catch {
-                guard attempt < policy.attempts,
-                      let delay = policy.delay(after: error, attempt: attempt, random: random())
-                else { throw CoordinatorTransport.surfaced(error) }
-                try await pause(delay)
-                attempt += 1
-            }
-        }
     }
 
     private struct Directory: Decodable { let hosts: [AccountHost] }
