@@ -13,6 +13,7 @@ let package = Package(
         .library(name: "DaylightAccount", targets: ["DaylightAccount"]),
         .library(name: "DaylightPairing", targets: ["DaylightPairing"]),
         .library(name: "DaylightDirect", targets: ["DaylightDirect"]),
+        .library(name: "DaylightMedia", targets: ["DaylightMedia"]),
         .library(name: "DaylightInput", targets: ["DaylightInput"]),
     ],
     targets: [
@@ -21,13 +22,17 @@ let package = Package(
         .target(name: "DaylightAccount"),
         .target(name: "DaylightPairing", dependencies: ["DaylightIdentity"]),
         .target(name: "DaylightDirect", dependencies: ["DaylightIdentity", "DaylightInput", "DaylightWire"]),
+        .target(name: "DaylightMedia", dependencies: ["CNanors"]),
         .target(name: "DaylightInput", dependencies: ["DaylightWire"]),
+        // nanors, unchanged. The README says where it is from.
+        .target(name: "CNanors", exclude: ["LICENSE"]),
         .testTarget(name: "DaylightWireTests", dependencies: ["DaylightWire"]),
         .testTarget(name: "DaylightIdentityTests", dependencies: ["DaylightIdentity"]),
         .testTarget(name: "DaylightAccountTests", dependencies: ["DaylightAccount"]),
         .testTarget(name: "DaylightPairingTests", dependencies: ["DaylightPairing", "DaylightIdentity"]),
         .testTarget(name: "DaylightDirectTests", dependencies: ["DaylightDirect", "DaylightIdentity", "DaylightInput"],
                     resources: [.copy("Fixtures")]),
+        .testTarget(name: "DaylightMediaTests", dependencies: ["DaylightMedia"]),
         .testTarget(name: "DaylightInputTests", dependencies: ["DaylightInput"]),
     ]
 )
