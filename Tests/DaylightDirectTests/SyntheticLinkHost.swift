@@ -23,6 +23,12 @@ final class SyntheticLinkHost: @unchecked Sendable {
         case protocolName(String)
     }
 
+    /// One message from a device, by its kind and payload alone.
+    struct Message: Equatable, Sendable {
+        let kind: UInt8
+        let payload: Data
+    }
+
     /// One device's connection, once it has greeted the host.
     final class Peer: @unchecked Sendable {
         let control: NWConnection
@@ -35,8 +41,40 @@ final class SyntheticLinkHost: @unchecked Sendable {
             self.datagrams = datagrams
         }
 
-        func send(_ bytes: Data, ending: Bool = false) {
-            control.send(content: bytes, contentContext: .defaultMessage, isComplete: ending, completion: .idempotent)
+        func send(_ bytes: Data) {
+            control.send(content: bytes, completion: .idempotent)
+        }
+
+        /// Sends one message of `kind`, framed here without the kit's code.
+        func send(_ kind: UInt8, _ payload: Data) {
+            send(Data([kind, UInt8(payload.count >> 16 & 0xFF), UInt8(payload.count >> 8 & 0xFF),
+                       UInt8(payload.count & 0xFF)]) + payload)
+        }
+
+        /// The device's next message that is not a ping, or nil once the
+        /// stream has ended. Answers each ping first if `answering`.
+        func next(answering: Bool = true) async -> Message? {
+            while let message = await nextOfAny() {
+                guard message.kind == 0x30 else { return message }
+                if answering { send(0x31, message.payload) }
+            }
+            return nil
+        }
+
+        /// The device's next message, or nil once the stream has ended.
+        func nextOfAny() async -> Message? {
+            guard let header = await read(4) else { return nil }
+            let length = header.dropFirst().reduce(0) { $0 << 8 | Int($1) }
+            guard let payload = await read(length) else { return nil }
+            return Message(kind: header[0], payload: payload)
+        }
+
+        private func read(_ count: Int) async -> Data? {
+            await withCheckedContinuation { continuation in
+                control.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, _ in
+                    continuation.resume(returning: data?.count == count ? data : nil)
+                }
+            }
         }
 
         func close() {

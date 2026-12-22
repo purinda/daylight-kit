@@ -34,7 +34,8 @@ final class LinkOpening: @unchecked Sendable {
     static let welcome = Data("DLDH1".utf8)
 
     /// The connection's own queue: Network.framework makes its streams there.
-    private let queue = DispatchQueue(label: "app.daylight.kit.link", qos: .userInitiated)
+    /// The open link keeps it, for the desktop's input and media.
+    private let queue = DispatchQueue(label: "app.daylight.kit.link", qos: .userInteractive)
     private let host: NWEndpoint
     private let local: NWEndpoint
     private let identity: DeviceIdentity

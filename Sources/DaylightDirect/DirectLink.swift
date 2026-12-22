@@ -14,8 +14,9 @@ public final class DirectLink: @unchecked Sendable {
     let control: NWConnection
     private let group: NWConnectionGroup
     private let datagrams: NWConnection
-    /// The group's own queue, where its streams are made.
-    private let queue: DispatchQueue
+    /// Where the connection's streams are made, and where everything that
+    /// arrives on the control stream and the datagrams is handed over.
+    let queue: DispatchQueue
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     private struct State {

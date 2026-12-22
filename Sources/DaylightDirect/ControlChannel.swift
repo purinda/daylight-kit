@@ -1,0 +1,124 @@
+import Foundation
+import Network
+
+/// The control stream of an open link: whole messages both ways, and the
+/// pings that show whether the host is still there. It belongs to the queue
+/// the stream runs on, as everything here does.
+final class ControlChannel: @unchecked Sendable {
+    /// Why nothing more can be read.
+    enum Failure: Error, Equatable, Sendable {
+        /// The host closed the stream, or the connection was lost.
+        case closed
+        /// The host sent something that no host sends.
+        case malformed
+        /// The host sent nothing for too long, or stopped reading.
+        case silent
+    }
+
+    /// The most bytes that wait to be sent. A host that stops reading can't
+    /// make this device keep more.
+    static let mostWaiting = 1 << 20
+
+    private let stream: NWConnection
+    private let queue: DispatchQueue
+    private var deliver: ((Result<HostMessage, Failure>) -> Void)?
+    private var writable = true
+    private var waiting = 0
+    private var lastHeard = ContinuousClock.now
+    private var pings: UInt64 = 0
+    private var timer: (any DispatchSourceTimer)?
+
+    init(_ stream: NWConnection, on queue: DispatchQueue) {
+        self.stream = stream
+        self.queue = queue
+    }
+
+    deinit { timer?.cancel() }
+
+    /// How long ago the host last said anything. Both ends ping, so a
+    /// working link is never silent for much longer than that takes.
+    var silence: Duration { lastHeard.duration(to: .now) }
+
+    /// Reads until something fails, which it delivers last. Pings the host
+    /// every `ping`, and fails once it has been silent for `limit`. Answers
+    /// the host's own pings, and delivers neither those nor its answers.
+    func start(ping: Duration, silence limit: Duration,
+               _ deliver: @escaping (Result<HostMessage, Failure>) -> Void) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        self.deliver = deliver
+        lastHeard = .now
+        readHeader()
+        let timer = DispatchSource.makeTimerSource(queue: queue), interval = ping / .seconds(1)
+        timer.schedule(deadline: .now() + interval, repeating: interval)
+        timer.setEventHandler { [weak self] in
+            guard let self, self.deliver != nil else { return }
+            guard silence < limit else { return fail(.silent) }
+            pings += 1
+            send(.ping(pings))
+        }
+        self.timer = timer
+        timer.activate()
+    }
+
+    /// Sends `message`, unless the channel is closed or the message is media
+    /// of a length that none has.
+    func send(_ message: ClientMessage) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard writable, let frame = try? message.frame() else { return }
+        guard waiting + frame.count <= Self.mostWaiting else { return fail(.silent) }
+        waiting += frame.count
+        // A stream that can't be written can't be read either, and reading
+        // says why.
+        stream.send(content: frame, completion: .contentProcessed { [weak self] _ in
+            self?.waiting -= frame.count
+        })
+    }
+
+    /// Reads and sends nothing more. What was sent before still goes out.
+    func close() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        writable = false
+        deliver = nil
+        timer?.cancel()
+        timer = nil
+    }
+
+    private func readHeader() {
+        stream.receive(minimumIncompleteLength: ControlFrame.headerSize, maximumLength: ControlFrame.headerSize) {
+            [weak self] data, _, _, _ in
+            guard let self, deliver != nil else { return }
+            guard let data, data.count == ControlFrame.headerSize else { return fail(.closed) }
+            do { readPayload(of: try HostMessage.Header(data)) } catch { fail(.malformed) }
+        }
+    }
+
+    private func readPayload(of header: HostMessage.Header) {
+        stream.receive(minimumIncompleteLength: header.length, maximumLength: header.length) {
+            [weak self] data, _, ended, _ in
+            guard let self, let deliver else { return }
+            guard let data, data.count == header.length else { return fail(.closed) }
+            lastHeard = .now
+            do {
+                switch try HostMessage(header, payload: data) {
+                case .ping(let number): send(.pong(number))
+                case .pong: break
+                case let message: deliver(.success(message))
+                }
+            } catch { return fail(.malformed) }
+            // The end can come with the last message, and no read after it
+            // would finish.
+            if ended { return fail(.closed) }
+            // The message may have closed the channel.
+            if self.deliver != nil { readHeader() }
+        }
+    }
+
+    /// Reports what went wrong, once. The owner can still send its ending.
+    private func fail(_ failure: Failure) {
+        let deliver = self.deliver
+        self.deliver = nil
+        timer?.cancel()
+        timer = nil
+        deliver?(.failure(failure))
+    }
+}
