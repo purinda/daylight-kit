@@ -36,7 +36,8 @@ struct DirectSessionTests {
         let link = try await LinkOpening.open(to: host.endpoint, from: .hostPort(host: .ipv4(.loopback), port: .any),
                                               as: device, expecting: hostIdentity.certificate, timeout: Self.never)
         var peers = host.peers.makeAsyncIterator()
-        try await body(Desk(host: host, link: link, peer: #require(await peers.next())))
+        let desk = Desk(host: host, link: link, peer: try #require(await peers.next()))
+        try await promptly { try await body(desk) }
     }
 
     /// Launches over the link while the host answers with `answer`, and
@@ -384,6 +385,8 @@ struct DirectSessionTests {
             let playing = try await play(desk)
             playing.session.stop()
             playing.session.stop()
+            // Nothing follows the ending.
+            #expect(playing.session.mediaLink.send(Data([1])))
             #expect(await desk.peer.next() == Message(kind: 0x7F, payload: Data([1])))
             #expect(await desk.peer.next() == nil)
             #expect(playing.media.calls == [.start, .stop])

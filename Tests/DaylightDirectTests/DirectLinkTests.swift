@@ -152,8 +152,10 @@ struct DirectLinkTests {
         }
         // It ends with the link.
         link.close()
-        #expect(await read(stream, 1) == nil)
-        #expect(await read(arrived, 1) == nil)
+        await promptly {
+            #expect(await read(stream, 1) == nil)
+            #expect(await read(arrived, 1) == nil)
+        }
     }
 
     @Test(.timeLimit(.minutes(1))) func opensNoStreamOnceClosedOrCancelled() async throws {
@@ -183,7 +185,7 @@ struct DirectLinkTests {
         let peer = try #require(await peers.next())
         #expect(link?.control.state == .ready)
         link = nil
-        #expect(await read(peer.control, 1) == nil)
+        await promptly { #expect(await read(peer.control, 1) == nil) }
     }
 
     @Test(.timeLimit(.minutes(1))) func endsWhenTheHostCloses() async throws {
@@ -191,7 +193,7 @@ struct DirectLinkTests {
         defer { host.stop() }
         let (link, peer) = try await pair(host)
         peer.close()
-        #expect(await read(link.control, 1) == nil)
+        await promptly { #expect(await read(link.control, 1) == nil) }
     }
 
     // MARK: Connecting
