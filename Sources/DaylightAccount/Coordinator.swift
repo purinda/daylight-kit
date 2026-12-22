@@ -11,6 +11,9 @@ public enum AccountError: Error, Equatable, Sendable {
     case invalidPayload
     case invalidResponse
     case responseTooLarge
+    /// The coordinator refused the sign-in: its nonce was used or too old,
+    /// or Apple didn't confirm the code. Start again with a new nonce.
+    case signInRefused
     case httpStatus(Int)
     case transport(URLError.Code)
 }
@@ -46,7 +49,8 @@ public struct CoordinatorOrigin: Hashable, Sendable {
 
 /// A device's bearer session: 64 lowercase hexadecimal characters. It is
 /// never printed, so it can't reach a log by accident.
-public struct SessionToken: Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+public struct SessionToken: Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible,
+    CustomReflectable {
     let value: String
 
     public init(_ value: String) throws(AccountError) {
@@ -60,6 +64,7 @@ public struct SessionToken: Hashable, Sendable, CustomStringConvertible, CustomD
 
     public var description: String { "SessionToken(redacted)" }
     public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: []) }
 }
 
 /// One HTTPS exchange with the coordinator. Requests keep no cookies, cache,

@@ -1,11 +1,17 @@
 import Foundation
 
-/// Checks and ends this device's account session. Signing in is separate:
-/// it needs the coordinator's native Sign in with Apple route.
+/// The coordinator's account routes: starts, checks and ends this device's
+/// session. Each call is one attempt.
 public final class AccountSessionClient: Sendable {
     static let maximumBytes = 8 * 1024
+    /// For a request that makes the coordinator ask Apple, which it may do
+    /// twice, each time waiting for its turn and then for the answer.
+    static let patience: TimeInterval = 60
+
+    private let origin: CoordinatorOrigin
     private let sessionURL: URL
     private let transport: CoordinatorTransport
+    private let patientTransport: CoordinatorTransport
 
     public convenience init(origin: CoordinatorOrigin) {
         self.init(origin: origin, protocols: [])
@@ -13,9 +19,47 @@ public final class AccountSessionClient: Sendable {
 
     /// Tests supply URL protocols. They change neither the origin nor any check.
     init(origin: CoordinatorOrigin, protocols: [AnyClass]) {
+        self.origin = origin
         sessionURL = origin.endpoint("v1/auth/session")
         transport = CoordinatorTransport(requestTimeout: 10, resourceTimeout: 20, maximumBytes: Self.maximumBytes,
                                          protocols: protocols)
+        patientTransport = CoordinatorTransport(requestTimeout: Self.patience, resourceTimeout: Self.patience,
+                                                maximumBytes: Self.maximumBytes, protocols: protocols)
+    }
+
+    /// A nonce for showing Apple's sheet once, to sign in or to confirm
+    /// deleting the account.
+    func nonce() async throws -> SignInNonce {
+        var request = URLRequest(url: origin.endpoint("v1/auth/apple/native/start"))
+        request.httpMethod = "POST"
+        do {
+            let reply = try await transport.send(request, token: nil, accepting: [200])
+            guard let started = try? JSONDecoder().decode(Started.self, from: reply.body)
+            else { throw AccountError.invalidResponse }
+            return try SignInNonce(started.nonce)
+        } catch {
+            throw CoordinatorTransport.surfaced(error)
+        }
+    }
+
+    /// Redeems what Apple's sheet gave back for a new session. That spends
+    /// it whatever the outcome, so it can't be tried again.
+    func signIn(with apple: AppleSignIn) async throws -> AccountSession {
+        var request = URLRequest(url: origin.endpoint("v1/auth/apple/native/exchange"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["nonce": apple.nonce.value, "code": apple.code])
+        do {
+            let reply = try await patientTransport.send(request, token: nil, accepting: [200])
+            guard let issued = try? JSONDecoder().decode(Issued.self, from: reply.body), issued.expiresAt > 0,
+                  let token = try? SessionToken(issued.token) else { throw AccountError.invalidResponse }
+            return AccountSession(origin: origin, token: token,
+                                  expiresAt: Date(timeIntervalSince1970: TimeInterval(issued.expiresAt)))
+        } catch let refusal as CoordinatorTransport.Refusal where refusal.status == 400 {
+            throw AccountError.signInRefused
+        } catch {
+            throw CoordinatorTransport.surfaced(error)
+        }
     }
 
     /// When the session expires while the coordinator accepts it, or nil
@@ -42,6 +86,14 @@ public final class AccountSessionClient: Sendable {
         } catch {
             throw CoordinatorTransport.surfaced(error)
         }
+    }
+
+    private struct Started: Decodable { let nonce: String }
+
+    private struct Issued: Decodable {
+        let token: String
+        let expiresAt: Int64
+        private enum CodingKeys: String, CodingKey { case token, expiresAt = "expires_at" }
     }
 
     private struct Current: Decodable {
