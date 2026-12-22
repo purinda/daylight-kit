@@ -41,7 +41,7 @@ struct OriginAndTokenTests {
                       "https://daylight.example/", "https://daylight.example:443", "https://daylight.example:8443",
                       "https://daylight.example/v1", "https://daylight.example?token=secret",
                       "https://daylight.example#section", "https://user@daylight.example",
-                      "https://day%6Cight.example", "$(DAYLIGHT_ACCOUNT_ORIGIN)"])
+                      "https://day%6Cight.example", "https://dáylight.example", "$(DAYLIGHT_ACCOUNT_ORIGIN)"])
     func refusesAnyOtherOriginInABuild(_ text: String) {
         #expect(throws: AccountError.invalidOrigin) { try CoordinatorOrigin(configured: text) }
     }
