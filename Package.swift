@@ -26,7 +26,8 @@ let package = Package(
         .testTarget(name: "DaylightIdentityTests", dependencies: ["DaylightIdentity"]),
         .testTarget(name: "DaylightAccountTests", dependencies: ["DaylightAccount"]),
         .testTarget(name: "DaylightPairingTests", dependencies: ["DaylightPairing", "DaylightIdentity"]),
-        .testTarget(name: "DaylightDirectTests", dependencies: ["DaylightDirect", "DaylightIdentity", "DaylightInput"]),
+        .testTarget(name: "DaylightDirectTests", dependencies: ["DaylightDirect", "DaylightIdentity", "DaylightInput"],
+                    resources: [.copy("Fixtures")]),
         .testTarget(name: "DaylightInputTests", dependencies: ["DaylightInput"]),
     ]
 )
