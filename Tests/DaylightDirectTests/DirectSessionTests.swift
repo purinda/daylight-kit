@@ -364,6 +364,19 @@ struct DirectSessionTests {
         }
     }
 
+    /// The stream ends in a header, after it, in its payload, and after a
+    /// whole message, while the connection stays open.
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        Data([0x20, 0]), Data([0x20, 0, 0, 2]), Data([0x20, 0, 0, 2, 7]), Data([0x20, 0, 0, 2, 7, 8]),
+    ]) func endsAtOnceWhenTheHostEndsTheStream(_ last: Data) async throws {
+        try await withLink { desk in
+            let playing = try await play(desk)
+            desk.peer.finish(last)
+            #expect(await playing.ending() == .disconnected)
+            #expect(playing.media.calls == [.start] + (last.count == 6 ? [.receive(Data([7, 8]))] : []) + [.stop])
+        }
+    }
+
     /// An unknown kind, a length its kind can't have, a kind only a client
     /// sends, a second reply, a refusal after the reply, and an unknown end.
     @Test(.timeLimit(.minutes(1)), arguments: [

@@ -85,9 +85,11 @@ final class ControlChannel: @unchecked Sendable {
 
     private func readHeader() {
         stream.receive(minimumIncompleteLength: ControlFrame.headerSize, maximumLength: ControlFrame.headerSize) {
-            [weak self] data, _, _, _ in
+            [weak self] data, _, ended, _ in
             guard let self, deliver != nil else { return }
-            guard let data, data.count == ControlFrame.headerSize else { return fail(.closed) }
+            // Every message has a payload, so a stream that ends with a
+            // header is as closed as one that ends in it.
+            guard !ended, let data, data.count == ControlFrame.headerSize else { return fail(.closed) }
             do { readPayload(of: try HostMessage.Header(data)) } catch { fail(.malformed) }
         }
     }
@@ -105,8 +107,7 @@ final class ControlChannel: @unchecked Sendable {
                 case let message: deliver(.success(message))
                 }
             } catch { return fail(.malformed) }
-            // The end can come with the last message, and no read after it
-            // would finish.
+            // The end can come with the last message.
             if ended { return fail(.closed) }
             // The message may have closed the channel.
             if self.deliver != nil { readHeader() }

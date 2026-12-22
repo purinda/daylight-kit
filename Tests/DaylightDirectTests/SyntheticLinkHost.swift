@@ -45,6 +45,12 @@ final class SyntheticLinkHost: @unchecked Sendable {
             control.send(content: bytes, completion: .idempotent)
         }
 
+        /// Sends `bytes` and the end of the stream together. The connection
+        /// stays open, and so does the device's side of the stream.
+        func finish(_ bytes: Data) {
+            control.send(content: bytes, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+        }
+
         /// Sends one message of `kind`, framed here without the kit's code.
         func send(_ kind: UInt8, _ payload: Data) {
             send(Data([kind, UInt8(payload.count >> 16 & 0xFF), UInt8(payload.count >> 8 & 0xFF),
