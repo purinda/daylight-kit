@@ -60,6 +60,16 @@ public struct CoordinatorOrigin: Hashable, Sendable {
         self.url = normalized
     }
 
+    /// The origin an app was built for, as its build settings name it:
+    /// `https://` and a host name, written exactly so, with no port, path or
+    /// anything else. A build never names a test coordinator on this device.
+    public init(configured text: String) throws(AccountError) {
+        guard let url = URL(string: text), url.scheme == "https",
+              let host = url.host(percentEncoded: true), !host.isEmpty, !host.contains("%"),
+              text == "https://" + host else { throw .invalidOrigin }
+        try self.init(url)
+    }
+
     func endpoint(_ path: String) -> URL {
         url.appending(path: path)
     }

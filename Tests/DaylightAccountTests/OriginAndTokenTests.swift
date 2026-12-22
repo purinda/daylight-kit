@@ -27,6 +27,25 @@ struct OriginAndTokenTests {
         #expect(throws: AccountError.invalidOrigin) { try CoordinatorOrigin(URL(string: text)!) }
     }
 
+    @Test func readsTheOriginAnAppWasBuiltFor() throws {
+        let origin = try CoordinatorOrigin(configured: "https://daylight.example")
+        #expect(origin == (try CoordinatorOrigin(URL(string: "https://daylight.example")!)))
+        #expect(origin.url.absoluteString == "https://daylight.example")
+        #expect(try CoordinatorOrigin(configured: "https://Daylight.Example") == origin)
+    }
+
+    /// A build names its origin one way, so that nothing in it can point a
+    /// sign-in anywhere else: not at a test coordinator, a port or a path.
+    @Test(arguments: ["", "https://", "daylight.example", "http://daylight.example", "http://127.0.0.1:47993",
+                      "HTTPS://daylight.example", " https://daylight.example", "https://daylight.example ",
+                      "https://daylight.example/", "https://daylight.example:443", "https://daylight.example:8443",
+                      "https://daylight.example/v1", "https://daylight.example?token=secret",
+                      "https://daylight.example#section", "https://user@daylight.example",
+                      "https://day%6Cight.example", "$(DAYLIGHT_ACCOUNT_ORIGIN)"])
+    func refusesAnyOtherOriginInABuild(_ text: String) {
+        #expect(throws: AccountError.invalidOrigin) { try CoordinatorOrigin(configured: text) }
+    }
+
     @Test func acceptsOnlySixtyFourLowercaseHexadecimalCharacters() throws {
         _ = try SessionToken(String(repeating: "0f", count: 32))
         for bad in [String(repeating: "0F", count: 32), String(repeating: "a", count: 63),
