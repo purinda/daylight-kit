@@ -148,6 +148,7 @@ struct SessionVaultTests {
         #expect(try vault().session() == new && vault().unconfirmedDeletion(of: new) == nil)
 
         try vault().noteDeletion(of: new, sentAt: sentAt)
+        #expect(try vault().unconfirmedDeletion(of: old) == nil)
         try vault().remove(new)
         #expect(keychain.items.isEmpty)
     }

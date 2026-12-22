@@ -294,6 +294,28 @@ extension DeviceAccountTests {
         #expect(try await account.checkDeletion(of: kept) == .deleted)
     }
 
+    /// It doesn't say that nobody could be reached.
+    @Test func cancellingTheLastCheckSaysNothing() async throws {
+        let (stub, kept, account) = try unconfirmed(), gate = Gate()
+        clock.pass(.seconds(75))
+        var held = accepted(kept)
+        held.gate = gate
+        stub.reply(with: [held])
+        let checking = Task { try await account.checkDeletion(of: kept) }
+        _ = await stub.waitForRequests(1)
+        checking.cancel()
+        await #expect(throws: CancellationError.self) { try await checking.value }
+        gate.open()
+        #expect(try account.hasUnconfirmedDeletion(of: kept))
+    }
+
+    @Test func theDevicesOwnClocksGoForwards() async throws {
+        let clock = DeviceClock(), before = clock.steady()
+        try await clock.pause(.milliseconds(2))
+        #expect(clock.steady() - before >= .milliseconds(2))
+        #expect(abs(clock.now().timeIntervalSinceNow) < 60)
+    }
+
     @Test func asksAboutNoDeletionThatWasNeverSent() async throws {
         let (stub, kept, account) = try signedIn()
         #expect(try await account.checkDeletion(of: kept) == nil && stub.requests.isEmpty)
