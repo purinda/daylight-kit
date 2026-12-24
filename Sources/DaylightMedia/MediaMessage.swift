@@ -2,6 +2,7 @@ import DaylightWire
 import Foundation
 
 /// What this device tells the Mac about its media, on the control stream.
+/// What the Mac says there is laid out the same way: see ``PointerPlace``.
 ///
 ///     0     version (1)
 ///     1     kind
@@ -37,8 +38,14 @@ enum MediaMessage: Equatable {
     /// The counts are of everything so far, and wrap. The two times stop at
     /// 65,535.
     case report(ReceiverReport)
+    /// Asks the Mac to say where its pointer is, or to stop. The Mac answers
+    /// with a ``PointerPlace``, and again as its pointer moves. One that
+    /// can't passes over this, as it does over any kind it doesn't know.
+    ///
+    ///     2     1 to begin, 0 to stop
+    case pointerPlaces(wanted: Bool)
 
-    private static let version: UInt8 = 1
+    static let version: UInt8 = 1
 
     var bytes: Data {
         switch self {
@@ -62,6 +69,8 @@ enum MediaMessage: Equatable {
             writer.appendBigEndian(report.rebuiltPackets)
             writer.appendBigEndian(report.concealedSound)
             return writer.data
+        case .pointerPlaces(let wanted):
+            return Data([Self.version, 4, wanted ? 1 : 0])
         }
     }
 }

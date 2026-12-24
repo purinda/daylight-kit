@@ -76,6 +76,49 @@ callbacks and discard unfinished transfers.
   grant is revoked, `stopped` ends sharing for that session. The desktop
   can continue.
 
+## Where the Mac's pointer is
+
+A view zoomed in on part of the desktop has to follow the Mac's pointer.
+In Trackpad mode a device only says how far to move it, so the Mac has to
+say where it is. Both messages are media messages on the control stream
+(kind `0x20`), laid out as a version, a kind and that kind's fields, all
+big-endian.
+
+| Message | Sent by | Bytes |
+|---|---|---|
+| Request | The device | `01`, `04`, then `01` to begin or `00` to stop |
+| Place | The Mac | `01`, `05`, then `01` if the pointer is on the display in the picture or `00` if not, then 16 bits across and 16 bits down |
+
+The place is a fraction of the whole picture, with any black beside the
+display in it: 0 is the left or top edge and 65,535 the right or bottom one.
+It is where the pointer clicks, and goes to the nearest 65,535th. While the
+pointer is on another display, both numbers are zero and mean nothing.
+
+A Mac that can say where its pointer is keeps to these rules:
+
+- It sends nothing until it is asked. A device that doesn't know of this
+  never asks, and one that asks a Mac which doesn't know gets no answer.
+- A device may ask at any time after it asks to play. The Mac answers each
+  request to begin with the pointer's place, even an unchanged one, at once
+  or as soon as its first picture has gone.
+- After that it sends a place only when it differs from the last one sent,
+  and at most 60 a second. Where the pointer comes to rest always goes, no
+  more than a sixtieth of a second late.
+- It keeps at most one place waiting to be sent. A newer one replaces it, so
+  a slow connection gets fewer places, never old ones.
+- Pictures, sound, input and other control messages never wait for a place.
+- It stops when asked to, and when the desktop ends.
+
+A device passes over a place that is too short, has another version, or says
+neither `00` nor `01`, and over bytes after the last field. Nothing in these
+messages can end a desktop. Until a first place has come, a device takes the
+Mac for one that can't say.
+
+`Tests/DaylightMediaTests/Fixtures/pointer-v1.json` has examples of each
+message, with the display, picture and pointer that each place is for.
+`DaylightMedia` can write the request and read the place so far. It doesn't
+ask yet.
+
 ## Provenance
 
 Record every file adapted from elsewhere here, for the licence review.
@@ -125,6 +168,7 @@ Record every file adapted from elsewhere here, for the licence review.
 | `DaylightMedia/HardwareDecoder.swift` | The Daylight Mac app's `VideoDecoder.swift` at commit 83904aa, for how it sets the system's decoder up and when it sets it up again, the sizes it takes, decoding several pictures at once, and what counts as a picture that couldn't be decoded | As above. Adapted. Holding pictures to the sizes a launch allows was chosen for the kit. |
 | `DaylightMedia/DecodingQueue.swift` | The Daylight Mac app's `DirectMediaDelivery.swift` at commit 0dc979d, for how many pictures may wait and be decoded at once, what is dropped when one finds no room or can't be decoded, and that a keyframe takes the place of those waiting | As above. Adapted. Reporting the newest picture lost with one that couldn't be decoded was chosen for the kit. |
 | `DaylightMedia/MediaMessage.swift` | The Daylight Mac app's `DirectMediaControl.swift` at commit fffb20f, for the layout of a request for a keyframe and what its number means, and the layout of a report and what each field counts; and the host's `docs/direct-connections.md` | As above. Written from those facts only. |
+| `DaylightMedia/PointerPlace.swift`, the request for it in `MediaMessage.swift`, and `Tests/DaylightMediaTests/PointerPlaceTests.swift` with `Fixtures/pointer-v1.json` | The Daylight Mac app's `DirectMediaControl.swift` at commit fffb20f, for how a media message begins, which kinds are taken, and that both ends pass over kinds they don't know and bytes at the end | New messages, designed here for the Mac to follow. The examples were worked out with fractions, by neither end's code. |
 | `DaylightMedia/PathMeasure.swift` | The Daylight Mac app's `DirectMediaFeedback.swift` at commit fffb20f, for what a report measures: which datagrams count and how many sequence numbers are remembered, that a delay is only compared with other delays, and that the standing queue is the least delay since the last report over the least of the last ten seconds, to the nearest millisecond; its `DirectMediaReceiver.swift` at commit f285542, for a report at every look, whether or not anything came, counting sound and video alike; and the host's `docs/direct-connections.md` | As above. Written from those facts only. |
 | `DaylightMedia/VideoRecovery.swift` | The Daylight Mac app's `DirectMediaKeyframes.swift` and `DirectVideoWatchdog.swift` at commit c7591a5 and `DirectMediaReceiver.swift` at commit f285542, for when a keyframe is asked for and how often, which number the request carries, what counts as progress, and how long a desktop without pictures is kept | As above. Written from those facts only, as one set of rules that is told the time. |
 | `Tests/DaylightMediaTests/SyntheticVideo.swift`, `SyntheticParity.swift` | The same facts as the code they test | As above. They share no code with it. The parity is worked out from the definition of the code, a byte at a time. |

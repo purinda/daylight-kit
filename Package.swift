@@ -34,7 +34,8 @@ let package = Package(
         .testTarget(name: "DaylightPairingTests", dependencies: ["DaylightPairing", "DaylightIdentity"]),
         .testTarget(name: "DaylightDirectTests", dependencies: ["DaylightDirect", "DaylightAccount", "DaylightIdentity", "DaylightInput"],
                     resources: [.copy("Fixtures")]),
-        .testTarget(name: "DaylightMediaTests", dependencies: ["DaylightMedia", "DaylightDirect", "DaylightWire"]),
+        .testTarget(name: "DaylightMediaTests", dependencies: ["DaylightMedia", "DaylightDirect", "DaylightWire"],
+                    resources: [.copy("Fixtures")]),
         .testTarget(name: "DaylightInputTests", dependencies: ["DaylightInput"]),
         .testTarget(name: "DaylightSharingTests", dependencies: ["DaylightSharing", "DaylightDirect", "DaylightWire"]),
     ]
