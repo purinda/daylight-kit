@@ -141,7 +141,9 @@ struct DirectLinkTests {
         let host = try await host()
         defer { host.stop() }
         let (link, _) = try await pair(host)
+        #expect(link.canOpenStream)
         let stream = try await link.openStream(on: DispatchQueue(label: "sharing"))
+        #expect(!link.canOpenStream)
         // The host hears of a stream when something is written to it.
         stream.send(content: Data([5, 6]), completion: .idempotent)
         var streams = host.streams.makeAsyncIterator()
@@ -170,10 +172,12 @@ struct DirectLinkTests {
             return nil
         }
         #expect(await cancelled.value == .cancelled)
+        #expect(link.canOpenStream)
         // That took nothing from the link: it still opens one.
         _ = try await link.openStream(on: DispatchQueue(label: "sharing"))
         let (other, _) = try await pair(host)
         other.close()
+        #expect(!other.canOpenStream)
         await #expect(throws: LinkOpening.Failure.network) {
             try await other.openStream(on: DispatchQueue(label: "sharing"))
         }

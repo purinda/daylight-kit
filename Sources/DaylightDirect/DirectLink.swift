@@ -21,8 +21,6 @@ public final class DirectLink: @unchecked Sendable {
 
     private struct State {
         var closed = false
-        /// The spare stream was asked for. The host accepts only one.
-        var opened = false
         var spare: NWConnection?
     }
 
@@ -56,9 +54,14 @@ public final class DirectLink: @unchecked Sendable {
         datagrams.receiveMessage { data, _, _, _ in completion(data) }
     }
 
+    /// A failed extraction has not created a stream on either side. Once
+    /// a stream exists, even a failed handshake consumes the single grant.
+    var canOpenStream: Bool {
+        state.withLock { !$0.closed && $0.spare == nil }
+    }
+
     /// Opens the spare stream, for whoever shares this link, and starts it
-    /// on `queue`. A link has one, and this opens it once: after a failure or
-    /// a cancellation, another needs a new link. It ends with the link.
+    /// on `queue`. It ends with the link.
     func openStream(on queue: DispatchQueue,
                     timeout: Duration = .seconds(5)) async throws(LinkOpening.Failure) -> NWConnection {
         guard !Task.isCancelled else { throw .cancelled }
@@ -66,8 +69,7 @@ public final class DirectLink: @unchecked Sendable {
             // Only on the group's queue does it make a stream.
             self.queue.async { [self] in
                 continuation.resume(returning: state.withLock { state -> NWConnection? in
-                    guard !state.closed, !state.opened else { return nil }
-                    state.opened = true
+                    guard !state.closed, state.spare == nil else { return nil }
                     state.spare = group.extract()
                     return state.spare
                 })

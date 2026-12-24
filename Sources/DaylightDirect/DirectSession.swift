@@ -80,6 +80,9 @@ public final class DirectSession: Sendable {
     /// Carries this session's media.
     package var mediaLink: MediaLink { MediaLink(core: core) }
 
+    /// A sharing attempt can be retried only while no stream was created.
+    package var canOpenStream: Bool { core.link.canOpenStream }
+
     /// Opens the connection's spare stream for sharing, and starts it on
     /// `queue`. A session has one, and this opens it once. It ends with the
     /// session.
