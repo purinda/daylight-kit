@@ -28,7 +28,7 @@ public final class DirectSession: Sendable {
     private init(_ core: SessionCore, _ request: LaunchRequest, _ reply: LaunchReply) {
         self.core = core
         self.reply = reply
-        sharing = reply.sharing.intersection(request.sharing)
+        sharing = request.sharing.agreed(withHost: reply.sharing)
     }
 
     deinit { core.stop() }

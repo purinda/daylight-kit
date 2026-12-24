@@ -106,10 +106,9 @@ struct DirectSessionTests {
         try await withLink { desk in
             let session = try await launch(desk)
             #expect(session.reply == (try LaunchReply(wire: Self.reply)))
-            // The host lists what it allows. Only what this device asked for
-            // too is shared.
+            // The host can receive files, and this device asks to send.
             #expect(session.reply.sharing == [.sendText, .receiveText, .receiveFiles])
-            #expect(session.sharing == [.sendText, .receiveText])
+            #expect(session.sharing == [.sendText, .receiveText, .sendFiles])
         }
     }
 

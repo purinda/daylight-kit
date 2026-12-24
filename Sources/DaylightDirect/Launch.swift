@@ -11,8 +11,7 @@ public enum VideoCodec: UInt8, Sendable, Hashable, CaseIterable {
     case hevc = 1
 }
 
-/// What the clipboard and files may do on a connection, from this device's
-/// side: `sendText` is text this device sends to the Mac.
+/// What an endpoint may share. Each endpoint advertises its own directions.
 public struct SharingDirections: OptionSet, Sendable, Hashable {
     public let rawValue: UInt8
 
@@ -21,17 +20,28 @@ public struct SharingDirections: OptionSet, Sendable, Hashable {
         self.rawValue = rawValue
     }
 
-    /// Text copied on this device goes to the Mac.
+    /// Send clipboard text.
     public static let sendText = SharingDirections(rawValue: 1 << 0)
-    /// Text copied on the Mac comes to this device.
+    /// Receive clipboard text.
     public static let receiveText = SharingDirections(rawValue: 1 << 1)
-    /// Files go from this device to the Mac.
+    /// Send files.
     public static let sendFiles = SharingDirections(rawValue: 1 << 2)
-    /// Files come from the Mac to this device.
+    /// Receive files.
     public static let receiveFiles = SharingDirections(rawValue: 1 << 3)
 
     /// The four directions above. Other bits are never sent.
     public static let all: SharingDirections = [.sendText, .receiveText, .sendFiles, .receiveFiles]
+
+    /// A device may only send what the other end allows it to receive,
+    /// and may only receive what the other end allows it to send.
+    package func agreed(withHost host: Self) -> Self {
+        var local: Self = []
+        if host.contains(.receiveText) { local.insert(.sendText) }
+        if host.contains(.sendText) { local.insert(.receiveText) }
+        if host.contains(.receiveFiles) { local.insert(.sendFiles) }
+        if host.contains(.sendFiles) { local.insert(.receiveFiles) }
+        return intersection(local)
+    }
 }
 
 /// The pictures a host can send: their size in pixels, their rate and their
@@ -145,8 +155,8 @@ public struct LaunchReply: Equatable, Sendable {
     public let maximumBitrate: Int
     /// The host takes this device's pointer and keys.
     public let inputAllowed: Bool
-    /// Every direction the host allows this device, whichever it asked for.
-    /// Only those that ``LaunchRequest/sharing`` also has are agreed.
+    /// What the host allows, from its own perspective. For the agreement
+    /// from this device’s side, use ``DirectSession/sharing``.
     public let sharing: SharingDirections
 
     /// Reads a reply, refusing one with any field a host never sends.
