@@ -25,7 +25,14 @@ public struct DirectConnector: Sendable {
     /// The peers must reach each other directly. No relay or LAN fallback.
     /// Cancel the task to stop early and withdraw a pending invitation.
     public func connect(overInternetVia directory: DirectoryClient) async throws(DirectConnectionError) -> DirectLink {
-        try await InternetConnection(host: hostID, signer: signer, directory: directory).connect()
+        try await connect(overInternetVia: directory, observing: .cloudflare)
+    }
+
+    /// Only the cross-process tests substitute a loopback STUN server.
+    /// Its scope rejects any non-loopback endpoint.
+    func connect(overInternetVia directory: DirectoryClient,
+                 observing server: STUNServer) async throws(DirectConnectionError) -> DirectLink {
+        try await InternetConnection(host: hostID, signer: signer, directory: directory, server: server).connect()
     }
 
     /// Connects to the Mac at `address` on this device's own network, with no
