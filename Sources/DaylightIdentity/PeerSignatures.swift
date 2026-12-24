@@ -22,9 +22,15 @@ public enum SignaturePurpose: Sendable {
     /// A host's answer to a request sent to it on its own network, naming
     /// the port where it listens for that client.
     case answer
+    /// The client's observed Internet endpoint and one-use certificate.
+    case invitation
+    /// The host's endpoint and certificate for that particular invitation.
+    case acceptance
 
     var context: String {
         switch self {
+        case .invitation: "Daylight/Direct/Invitation/v1\0"
+        case .acceptance: "Daylight/Direct/Acceptance/v1\0"
         case .claim: "Daylight/Direct/Claim/v1\0"
         case .wake: "Daylight/Direct/Wake/v1\0"
         case .answer: "Daylight/Direct/Answer/v1\0"

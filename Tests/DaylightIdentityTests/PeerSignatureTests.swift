@@ -49,7 +49,8 @@ struct PeerSignatureTests {
                                       signature as CFData, nil))
     }
 
-    @Test(arguments: [(SignaturePurpose.claim, "Claim"), (.wake, "Wake"), (.answer, "Answer")])
+    @Test(arguments: [(SignaturePurpose.claim, "Claim"), (.wake, "Wake"), (.answer, "Answer"),
+                      (.invitation, "Invitation"), (.acceptance, "Acceptance")])
     func signsEachPurposeUnderItsOwnContext(_ purpose: SignaturePurpose, _ name: String) throws {
         let hostSide = try PeerSigner(identity: host, peerCertificate: client.certificate, role: .host)
         let payload = Data(repeating: 0xA5, count: 64)
@@ -65,7 +66,7 @@ struct PeerSignatureTests {
         let hostSide = try PeerVerifier(localCertificate: host.certificate, peerCertificate: client.certificate,
                                         role: .host)
         let payload = Data(repeating: 1, count: 64)
-        let purposes: [SignaturePurpose] = [.claim, .wake, .answer]
+        let purposes: [SignaturePurpose] = [.claim, .wake, .answer, .invitation, .acceptance]
         for signed in purposes {
             let signature = try clientSide.sign(payload, for: signed)
             for checked in purposes where checked != signed {
