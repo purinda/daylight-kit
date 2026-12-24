@@ -27,7 +27,8 @@ extension MediaLink: MediaTransport {}
 /// ``VideoRecovery``. Every tenth of a second it tells the Mac what has
 /// come and how the path is doing, which the Mac sets its bitrate by: see
 /// ``PathMeasure``. Of what the Mac says about its media, it reads only
-/// where the pointer is, for whoever asked. Sound is not read yet.
+/// where the pointer is, for whoever asked. Sound goes to its own player,
+/// which nothing here waits for, and which can't end the desktop.
 final class MediaReceiver: SessionMedia, @unchecked Sendable {
     /// So many datagrams in a row that can't be read end the desktop.
     static let mostUnreadable = 256
@@ -51,6 +52,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     private let timing: Timing
     private let queue: DispatchQueue
     private let decoding: DecodingQueue
+    private let sound: MacSound?
     private let recovery: VideoRecovery
     private let life: OSAllocatedUnfairLock<Life>
     private let pointer = PointerFollowing()
@@ -63,8 +65,9 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
 
     /// `show` is given each picture in turn, on the queue that decodes
     /// them, and shouldn't keep it long. `decoder` is the system's unless a
-    /// test gives another.
-    init(codec: VideoCodec, over link: any MediaTransport, decoder: (any PictureDecoder)? = nil,
+    /// test gives another. `sound` is given the Mac's sound, if any comes,
+    /// and ends with the desktop.
+    init(codec: VideoCodec, over link: any MediaTransport, decoder: (any PictureDecoder)? = nil, sound: MacSound? = nil,
          timing: Timing = Timing(), show: @escaping @Sendable (DecodedPicture) -> Void) {
         let queue = DispatchQueue(label: "app.daylight.kit.media", qos: .userInteractive)
         let life = OSAllocatedUnfairLock(uncheckedState: Life())
@@ -73,6 +76,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         pictures = PictureStream(codec: codec)
         path = PathMeasure(at: now())
         self.link = link
+        self.sound = sound
         self.timing = timing
         self.queue = queue
         self.life = life
@@ -116,7 +120,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     }
 
     /// No picture is given out after this, except one already on its way.
-    /// It doesn't wait for the decoder.
+    /// It waits for neither the decoder nor the sound.
     func stop() {
         let checks = life.withLockUnchecked { life in
             life.stopped = true
@@ -125,6 +129,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         }
         checks?.cancel()
         decoding.stop()
+        sound?.end()
         pointer.stop()
     }
 
@@ -148,14 +153,18 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         link.fail()
     }
 
-    /// Returns false once too many in a row have been unreadable.
+    /// Returns false once too many in a row have been unreadable. Sound
+    /// doesn't count, because a desktop can go on without it.
     private func read(_ bytes: Data) -> Bool {
         do throws(WireError) {
             let datagram = try MediaDatagram(bytes)
             let now = timing.now()
             // The sequence counts sound too, so both are measured.
             path.received(sequence: datagram.sequence, sent: datagram.sent, length: bytes.count, at: now)
-            guard datagram.channel == .video else { return true }
+            guard datagram.channel == .video else {
+                sound?.receive(datagram.packet)
+                return true
+            }
             let ready = try pictures.receive(datagram.packet)
             unreadable = 0
             for picture in ready {
@@ -185,7 +194,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         let report = ReceiverReport(path: path.reading(at: now),
                                     skippedPictures: UInt32(truncatingIfNeeded: pictures.skippedPictures),
                                     rebuiltPackets: UInt32(truncatingIfNeeded: pictures.rebuiltPackets),
-                                    concealedSound: 0)
+                                    concealedSound: sound?.concealed ?? 0)
         link.send(MediaMessage.report(report).bytes)
     }
 }

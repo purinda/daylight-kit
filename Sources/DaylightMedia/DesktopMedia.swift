@@ -2,18 +2,23 @@ import DaylightDirect
 import Foundation
 import os
 
-/// The pictures of a desktop that is playing, and where the Mac's pointer
-/// is in them.
+/// The pictures and sound of a desktop that is playing, and where the Mac's
+/// pointer is in them.
 ///
 /// ``play(_:ended:)`` makes one. It keeps the newest picture, so that
 /// whatever shows the desktop has a picture at once, whenever it begins.
 /// Letting go of it doesn't end the desktop: the session does that.
 public final class DesktopMedia: Sendable {
+    /// The Mac's sound, which plays only once started. Nil if the Mac sends
+    /// none, because the launch didn't ask for it or the Mac's settings
+    /// don't allow it.
+    public let sound: MacSound?
     private let pictures: Pictures
     private let receiver: MediaReceiver
 
-    private init(_ pictures: Pictures, _ receiver: MediaReceiver) {
+    private init(_ pictures: Pictures, _ sound: MacSound?, _ receiver: MediaReceiver) {
         self.pictures = pictures
+        self.sound = sound
         self.receiver = receiver
     }
 
@@ -33,14 +38,16 @@ public final class DesktopMedia: Sendable {
     /// queue: don't wait there for another queue.
     public static func play(_ session: DirectSession,
                             ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) -> DesktopMedia {
-        try await play(session, decoder: nil, timing: MediaReceiver.Timing(), ended: ended)
+        try await play(session, decoder: nil, output: EngineSoundOutput(), timing: MediaReceiver.Timing(), ended: ended)
     }
 
-    static func play(_ session: some PlayableSession, decoder: (any PictureDecoder)?, timing: MediaReceiver.Timing,
+    static func play(_ session: some PlayableSession, decoder: (any PictureDecoder)?, output: any SoundOutput,
+                     timing: MediaReceiver.Timing,
                      ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) -> DesktopMedia {
         let pictures = Pictures()
         let beginning = Beginning(ended)
-        let receiver = MediaReceiver(codec: session.codec, over: session.transport, decoder: decoder,
+        let sound = session.hasSound ? MacSound(output: output, now: timing.now) : nil
+        let receiver = MediaReceiver(codec: session.codec, over: session.transport, decoder: decoder, sound: sound,
                                      timing: timing) { picture in
             pictures.take(picture)
             beginning.pictureCame()
@@ -56,7 +63,7 @@ public final class DesktopMedia: Sendable {
             session.stop()
             throw failure
         }
-        return DesktopMedia(pictures, receiver)
+        return DesktopMedia(pictures, sound, receiver)
     }
 
     /// Gives `show` the newest picture at once, and then each later one as
@@ -93,6 +100,8 @@ public final class DesktopMedia: Sendable {
 protocol PlayableSession: Sendable {
     /// The codec of the pictures the Mac sends.
     var codec: VideoCodec { get }
+    /// Whether the Mac sends its sound too.
+    var hasSound: Bool { get }
     /// Carries the desktop's media.
     var transport: any MediaTransport { get }
     /// As ``DirectSession/play(_:ended:)``.
@@ -103,6 +112,7 @@ protocol PlayableSession: Sendable {
 
 extension DirectSession: PlayableSession {
     var codec: VideoCodec { reply.codec }
+    var hasSound: Bool { reply.audio }
     var transport: any MediaTransport { mediaLink }
 }
 

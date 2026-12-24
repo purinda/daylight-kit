@@ -16,6 +16,12 @@ final class SyntheticClock: Sendable {
         state.withLock { $0.now += duration }
     }
 
+    /// The time by this clock, for what isn't the receiver whose looks are
+    /// counted.
+    var now: @Sendable () -> ContinuousClock.Instant {
+        { [state] in state.withLock(\.now) }
+    }
+
     /// The real waits of a receiver, by this clock. It looks at the clock
     /// often, to see soon that a test has moved it.
     var timing: MediaReceiver.Timing {

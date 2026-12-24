@@ -116,9 +116,29 @@ final class SyntheticSoundOutput: SoundOutput, @unchecked Sendable {
 
     private let state = NSLock()
     private var held = State()
+    /// Nil unless it is stuck: it is reached once, and then released.
+    private let stuck: (reached: AsyncStream<Void>, reaching: AsyncStream<Void>.Continuation, gate: DispatchSemaphore)?
+
+    /// An output that is stuck keeps whoever starts it until it is released.
+    init(isStuck: Bool = false) {
+        let (reached, reaching) = AsyncStream<Void>.makeStream()
+        stuck = isStuck ? (reached, reaching, DispatchSemaphore(value: 0)) : nil
+    }
+
+    /// Returns once something waits for it to start.
+    func isReached() async {
+        guard let stuck else { return }
+        for await _ in stuck.reached { return }
+    }
+
+    func release() { stuck?.gate.signal() }
 
     func start(_ ring: SoundRing, changed: @escaping @Sendable () -> Void) -> Bool {
-        state.withLock {
+        if let stuck {
+            stuck.reaching.yield()
+            stuck.gate.wait()
+        }
+        return state.withLock {
             guard held.works else { return false }
             held.ring = ring
             held.changed = changed

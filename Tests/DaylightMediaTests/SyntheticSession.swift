@@ -31,6 +31,7 @@ final class SyntheticSession: PlayableSession {
     }
 
     let codec = VideoCodec.h264
+    let hasSound: Bool
     /// What the Mac sends and hears.
     let link = SyntheticTransport()
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
@@ -38,7 +39,10 @@ final class SyntheticSession: PlayableSession {
     let playing: AsyncStream<Void>
     private let played: AsyncStream<Void>.Continuation
 
-    init() { (playing, played) = AsyncStream.makeStream() }
+    init(hasSound: Bool = false) {
+        self.hasSound = hasSound
+        (playing, played) = AsyncStream.makeStream()
+    }
 
     var transport: any MediaTransport { Link(session: self) }
 

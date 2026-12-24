@@ -1,7 +1,8 @@
 import Foundation
 import os
 
-/// The sound of a desktop that is playing. It is silent until started.
+/// The sound of a desktop that is playing: see ``DesktopMedia/sound``. It is
+/// silent until started, and for good once the desktop has ended.
 ///
 /// It plays to the device's output as the app's audio session allows, so
 /// activate that first. Whatever goes wrong with the sound, the desktop goes
@@ -9,6 +10,10 @@ import os
 public final class MacSound: @unchecked Sendable {
     /// Between two looks at what to play.
     private static let look: DispatchTimeInterval = .milliseconds(5)
+    /// The most packets that wait while the output starts, about a second
+    /// and a half. Then they are passed over, so that an output that never
+    /// answers can't use up the memory.
+    static let mostWaiting = 512
 
     private let output: any SoundOutput
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -18,6 +23,7 @@ public final class MacSound: @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.daylight.kit.sound", qos: .userInteractive)
     private let ring = SoundRing()
     private let lost = OSAllocatedUnfairLock(initialState: UInt32(0))
+    private let waiting = OSAllocatedUnfairLock(initialState: 0)
     // The rest belongs to `queue`.
     private var sounds = SoundQueue()
     private var decoder: SoundDecoder?
@@ -64,7 +70,14 @@ public final class MacSound: @unchecked Sendable {
     /// Takes a packet from the sound channel, and returns at once. One that
     /// isn't sound is passed over.
     func receive(_ packet: Data) {
+        let isRoom = waiting.withLock { waiting in
+            guard waiting < Self.mostWaiting else { return false }
+            waiting += 1
+            return true
+        }
+        guard isRoom else { return }
         queue.async { [self] in
+            waiting.withLock { $0 -= 1 }
             // Nothing is decoded that nobody hears.
             guard looks != nil, (try? sounds.receive(packet, at: now())) != nil else { return }
             play()
@@ -82,6 +95,9 @@ public final class MacSound: @unchecked Sendable {
 
     /// How many packets were lost for good, or came too late to be heard.
     var concealed: UInt32 { lost.withLock { $0 } }
+
+    /// How many packets wait for their turn. For tests.
+    var waits: Int { waiting.withLock { $0 } }
 
     /// Returns once what came before has been dealt with. For tests.
     func settle() {

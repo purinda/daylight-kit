@@ -59,7 +59,8 @@ import Testing
         func play() -> Play {
             Task { [session, decoder, clock, heard] in
                 do throws(LaunchError) {
-                    return .success(try await DesktopMedia.play(session, decoder: decoder, timing: clock.timing) {
+                    return .success(try await DesktopMedia.play(session, decoder: decoder, output: SyntheticSoundOutput(),
+                                                            timing: clock.timing) {
                         heard.ended($0)
                     })
                 } catch {
@@ -210,7 +211,8 @@ import Testing
             await Task.yield()
             while !Task.isCancelled { await Task.yield() }
             do throws(LaunchError) {
-                _ = try await DesktopMedia.play(session, decoder: decoder, timing: clock.timing) { heard.ended($0) }
+                _ = try await DesktopMedia.play(session, decoder: decoder, output: SyntheticSoundOutput(),
+                                                            timing: clock.timing) { heard.ended($0) }
                 return nil
             } catch {
                 return error
