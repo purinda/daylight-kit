@@ -36,23 +36,55 @@ import Testing
     }
 
     /// Half a second from the encoder that a Mac uses, which isn't the
-    /// system's, with a packet lost on the way.
-    @Test func decodesWhatAMacEncodes() throws {
+    /// system's.
+    private static func packetsFromAMac() throws -> [Data] {
         struct Tone: Decodable { let packets: [String] }
         let url = try #require(Bundle.module.url(forResource: "sound-tone-v1", withExtension: "json",
                                                  subdirectory: "Fixtures"))
-        let packets = try JSONDecoder().decode(Tone.self, from: Data(contentsOf: url)).packets.map { packet in
+        return try JSONDecoder().decode(Tone.self, from: Data(contentsOf: url)).packets.map { packet in
             let digits = Array(packet)
             return try Data(stride(from: 0, to: digits.count, by: 2).map {
                 try #require(UInt8(String(digits[$0...$0 + 1]), radix: 16))
             })
         }
+    }
+
+    /// The host's own tests hold libopus to the same: over 400 ms, each tone
+    /// within 5% of its level, and under 1% of it on the other side.
+    @Test func decodesWhatAMacEncodes() throws {
+        let packets = try Self.packetsFromAMac()
         #expect(packets.count == 100)
-        let decoder = try #require(SoundDecoder())
-        let decoded = Self.decode(packets.enumerated().map { $0 == 50 ? nil : $1 }, with: decoder)
+        let decoded = Self.decode(packets, with: try #require(SoundDecoder()))
         #expect(decoded.dropFirst().allSatisfy { $0.count == 480 })
-        for start in [20, 35, 70, 90] { Self.expectTones(in: Array(decoded[start..<start + Self.steady].joined())) }
-        #expect(decoded.dropFirst(5).joined().allSatisfy { abs($0) < 0.75 })
+        let samples = decoded[20...].joined()
+        for (side, tone, other) in [(0, SyntheticSound.left, SyntheticSound.right),
+                                    (1, SyntheticSound.right, SyntheticSound.left)] {
+            let level = SyntheticSound.amount(of: tone, in: samples, channel: side) / SyntheticSound.amplitude
+            let stray = SyntheticSound.amount(of: other, in: samples, channel: side) / SyntheticSound.amplitude
+            #expect(abs(level - 1) < 0.05 && stray < 0.01)
+        }
+    }
+
+    /// One packet or two in a row are lost, at each place in a block of
+    /// four. Neither the gap nor what follows it can be told by its level,
+    /// and 60 ms later the sound is as it would have been.
+    @Test(arguments: [1, 2]) func fillsInForPacketsLostFromAMac(inARow lost: Int) throws {
+        let packets = try Self.packetsFromAMac()
+        let gaps = [20, 41, 62, 83].map { $0..<$0 + lost }
+        let whole = Self.decode(packets, with: try #require(SoundDecoder()))
+        let decoded = Self.decode(packets.enumerated().map { index, packet in
+            gaps.contains { $0.contains(index) } ? nil : packet
+        }, with: try #require(SoundDecoder()))
+        #expect(decoded.dropFirst().allSatisfy { $0.count == 480 })
+        #expect(decoded.dropFirst(20).joined().allSatisfy { abs($0) < 0.7 })
+        for gap in gaps {
+            let filled = decoded[gap].joined()
+            let level = (filled.reduce(0) { $0 + Double($1 * $1) } / Double(filled.count)).squareRoot()
+            #expect(abs(level / (SyntheticSound.amplitude / 2.0.squareRoot()) - 1) < 0.15)
+            for later in gap.upperBound + 12..<gap.upperBound + 14 {
+                #expect(zip(decoded[later], whole[later]).allSatisfy { abs($0 - $1) < 0.05 })
+            }
+        }
     }
 
     /// A lost packet is filled with sound like that before it, and the sound
