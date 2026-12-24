@@ -1,3 +1,4 @@
+import CryptoKit
 import DaylightIdentity
 import Foundation
 import Network
@@ -108,6 +109,7 @@ final class SyntheticLinkHost: @unchecked Sendable {
     private let opened: AsyncStream<NWConnection>.Continuation
     private let fault: Fault?
     private let device: Data
+    private let checkFingerprint: Bool
     private let listener: NWListener
     // Everything below belongs to `queue`.
     private var groups: [NWConnectionGroup] = []
@@ -116,7 +118,9 @@ final class SyntheticLinkHost: @unchecked Sendable {
     private var presented: [Data] = []
     private var identifiers: [UInt64] = []
 
-    init(_ identity: DeviceIdentity, for device: Data, fault: Fault? = nil) async throws {
+    init(_ identity: DeviceIdentity, for device: Data, fault: Fault? = nil,
+         listeningOn port: NWEndpoint.Port = .any, checkFingerprint: Bool = false) async throws {
+        self.checkFingerprint = checkFingerprint
         self.fault = fault
         self.device = device
         (peers, greeted) = AsyncStream.makeStream()
@@ -124,10 +128,10 @@ final class SyntheticLinkHost: @unchecked Sendable {
         (hellos, helloed) = AsyncStream.makeStream()
         let checker = Checker()
         listener = try NWListener(using: Self.parameters(sec_identity_create(identity.tlsIdentity())!, fault, checker,
-                                                         queue))
+                                                         queue, port))
         checker.host = self
         listener.newConnectionGroupHandler = { [weak self] group in self?.accept(group) }
-        port = try await withCheckedThrowingContinuation { continuation in
+        self.port = try await withCheckedThrowingContinuation { continuation in
             listener.stateUpdateHandler = { [listener] state in
                 switch state {
                 case .ready:
@@ -170,7 +174,7 @@ final class SyntheticLinkHost: @unchecked Sendable {
     private final class Checker: @unchecked Sendable { weak var host: SyntheticLinkHost? }
 
     private static func parameters(_ identity: sec_identity_t, _ fault: Fault?, _ checker: Checker,
-                                   _ queue: DispatchQueue) -> NWParameters {
+                                   _ queue: DispatchQueue, _ port: NWEndpoint.Port) -> NWParameters {
         var name = "daylight-direct/1", datagram = 1200, asks = true
         switch fault {
         case .protocolName(let other): name = other
@@ -197,13 +201,13 @@ final class SyntheticLinkHost: @unchecked Sendable {
             }, queue)
         }
         let parameters = NWParameters(quic: quic)
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
         return parameters
     }
 
     private func takes(_ certificate: Data) -> Bool {
         presented.append(certificate)
-        return certificate == device
+        return checkFingerprint ? Data(SHA256.hash(data: certificate)) == device : certificate == device
     }
 
     private func accept(_ group: NWConnectionGroup) {

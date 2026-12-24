@@ -25,6 +25,7 @@ final class SyntheticWakePort: @unchecked Sendable {
     private let descriptor: Int32
     private let queue = DispatchQueue(label: "SyntheticWakePort")
     private let reader: any DispatchSourceRead
+    private let closed: AsyncStream<Void>
     // Belongs to `queue`.
     private var arrivals: [Arrival] = []
 
@@ -46,12 +47,23 @@ final class SyntheticWakePort: @unchecked Sendable {
         self.descriptor = descriptor
         port = UInt16(bigEndian: address.sin_port)
         reader = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
-        reader.setCancelHandler { close(descriptor) }
+        let completion: AsyncStream<Void>.Continuation
+        (closed, completion) = AsyncStream.makeStream()
+        reader.setCancelHandler {
+            close(descriptor)
+            completion.finish()
+        }
         reader.setEventHandler { [weak self] in self?.read(answers) }
         reader.activate()
     }
 
     deinit { reader.cancel() }
+
+    /// Wait until the UDP port is available for the QUIC listener.
+    func stop() async {
+        reader.cancel()
+        for await _ in closed {}
+    }
 
     /// Every datagram that arrived, in order.
     var received: [Arrival] { queue.sync { arrivals } }

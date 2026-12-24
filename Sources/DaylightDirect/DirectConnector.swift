@@ -1,3 +1,4 @@
+import DaylightAccount
 import DaylightIdentity
 import Foundation
 import Network
@@ -17,6 +18,14 @@ public struct DirectConnector: Sendable {
         self.certificate = certificate
         self.identity = identity
         signer = try PeerSigner(identity: identity, peerCertificate: certificate, role: .client)
+    }
+
+    /// Connects to this paired Mac over the Internet, including cellular.
+    /// Only the signed invitation and reply go through the account directory.
+    /// The peers must reach each other directly. No relay or LAN fallback.
+    /// Cancel the task to stop early and withdraw a pending invitation.
+    public func connect(overInternetVia directory: DirectoryClient) async throws(DirectConnectionError) -> DirectLink {
+        try await InternetConnection(host: hostID, signer: signer, directory: directory).connect()
     }
 
     /// Connects to the Mac at `address` on this device's own network, with no

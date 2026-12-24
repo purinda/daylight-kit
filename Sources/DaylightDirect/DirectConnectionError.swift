@@ -1,7 +1,7 @@
 /// Why a direct connection to a paired Mac could not be made.
 public enum DirectConnectionError: Error, Equatable, Sendable {
-    /// This device has no way to the Mac's address, as when Wi-Fi is off or
-    /// nothing has that address. The mobile network is never a way there.
+    /// No usable route to the Mac, STUN server or account directory.
+    /// A local connection never tries the mobile network.
     case unreachable
     /// Local Network access is off for this app.
     case localNetworkDenied
@@ -12,7 +12,7 @@ public enum DirectConnectionError: Error, Equatable, Sendable {
     ///
     /// A Mac refuses in silence and gives no reason. It does so when its
     /// owner has turned off connections from this device, when its Allowed
-    /// Local IP is another device's, when its clock and this device's differ
+    /// Local IP excludes a LAN connection, when its clock and this device's differ
     /// by more than a minute, and when it no longer knows this device.
     case noAnswer
     /// The Mac answered, but no connection to it could be opened that proved

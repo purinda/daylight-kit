@@ -1,3 +1,4 @@
+import CryptoKit
 import DaylightIdentity
 import Foundation
 import Network
@@ -6,7 +7,8 @@ import Security
 /// Opens one QUIC connection to a paired host, on which each end has proved
 /// that it is the other's pairing.
 ///
-/// The host presents its pairing certificate, and only that one is accepted.
+/// The host proves its pairing identity on LAN or the one-use identity
+/// authenticated by its signed Internet acceptance.
 /// This device's own is presented after that and to no one else. A host
 /// takes the connection once this device has said ``hello`` on the control
 /// stream, and says so with ``welcome``.
@@ -39,7 +41,7 @@ final class LinkOpening: @unchecked Sendable {
     private let host: NWEndpoint
     private let local: NWEndpoint
     private let identity: DeviceIdentity
-    private let certificate: Data
+    private let pin: Pin
     private let timeout: Duration
     // Everything below belongs to `queue`.
     private var continuation: CheckedContinuation<Outcome, Never>?
@@ -47,16 +49,38 @@ final class LinkOpening: @unchecked Sendable {
     private var group: NWConnectionGroup?
     private var control: NWConnection?
     private var datagrams: NWConnection?
-    /// The host presented the paired host's certificate.
+    /// The host proved the certificate specified for this connection.
     private var trusted = false
     /// The host asked for this device's certificate, and got it.
     private var presented = false
+
+    enum Pin: Sendable {
+        case pairing(Data)
+        case internetSHA256(Data)
+
+        func accepts(_ certificate: Data) -> Bool {
+            switch self {
+            case .pairing(let expected): certificate == expected
+            case .internetSHA256(let digest): Data(SHA256.hash(data: certificate)) == digest
+            }
+        }
+
+        var allowsCellular: Bool {
+            if case .internetSHA256 = self { return true }
+            return false
+        }
+    }
 
     /// Connects to `host` from the address of `local`, presenting `identity`
     /// and accepting only `certificate`, the paired host's.
     static func open(to host: NWEndpoint, from local: NWEndpoint, as identity: DeviceIdentity,
                      expecting certificate: Data, timeout: Duration) async throws(Failure) -> DirectLink {
-        let opening = LinkOpening(host, local, identity, certificate, timeout)
+        try await open(to: host, from: local, as: identity, pin: .pairing(certificate), timeout: timeout)
+    }
+
+    static func open(to host: NWEndpoint, from local: NWEndpoint, as identity: DeviceIdentity,
+                     pin: Pin, timeout: Duration) async throws(Failure) -> DirectLink {
+        let opening = LinkOpening(host, local, identity, pin, timeout)
         let outcome = await withTaskCancellationHandler {
             await withCheckedContinuation { opening.start($0) }
         } onCancel: {
@@ -65,12 +89,12 @@ final class LinkOpening: @unchecked Sendable {
         return try outcome.get()
     }
 
-    private init(_ host: NWEndpoint, _ local: NWEndpoint, _ identity: DeviceIdentity, _ certificate: Data,
+    private init(_ host: NWEndpoint, _ local: NWEndpoint, _ identity: DeviceIdentity, _ pin: Pin,
                  _ timeout: Duration) {
         self.host = host
         self.local = local
         self.identity = identity
-        self.certificate = certificate
+        self.pin = pin
         self.timeout = timeout
     }
 
@@ -116,12 +140,12 @@ final class LinkOpening: @unchecked Sendable {
         sec_protocol_options_set_tls_resumption_enabled(tls, false)
         sec_protocol_options_set_tls_tickets_enabled(tls, false)
         sec_protocol_options_set_peer_authentication_required(tls, true)
-        sec_protocol_options_set_verify_block(tls, { [weak self, certificate] _, trust, complete in
+        sec_protocol_options_set_verify_block(tls, { [weak self, pin] _, trust, complete in
             let trust = sec_trust_copy_ref(trust).takeRetainedValue()
             // Nothing that a stranger's certificate names is ever fetched.
             SecTrustSetNetworkFetchAllowed(trust, false)
             let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate]
-            let trusted = chain?.first.map { SecCertificateCopyData($0) as Data } == certificate
+            let trusted = chain?.first.map { pin.accepts(SecCertificateCopyData($0) as Data) } ?? false
             self?.trusted = trusted
             complete(trusted)
             if !trusted { self?.finish(.failure(.untrusted)) }
@@ -131,15 +155,16 @@ final class LinkOpening: @unchecked Sendable {
             presented = true
             reply(own)
         }, queue)
-        return Self.parameters(quic, from: local)
+        return Self.parameters(quic, from: local, allowsCellular: pin.allowsCellular)
     }
 
-    /// How a link reaches a host on this network: from the address of
-    /// `local`, straight there, and never over the mobile network.
-    static func parameters(_ quic: NWProtocolQUIC.Options, from local: NWEndpoint) -> NWParameters {
+    /// LAN links never use the mobile network. Internet links must bind
+    /// exactly the local port that opened the path through both NATs.
+    static func parameters(_ quic: NWProtocolQUIC.Options, from local: NWEndpoint,
+                           allowsCellular: Bool = false) -> NWParameters {
         let parameters = NWParameters(quic: quic)
         parameters.requiredLocalEndpoint = local
-        parameters.prohibitedInterfaceTypes = [.cellular]
+        if !allowsCellular { parameters.prohibitedInterfaceTypes = [.cellular] }
         parameters.preferNoProxies = true
         parameters.setPrivacyContext(.init(description: "app.daylight.kit.link"))
         return parameters
