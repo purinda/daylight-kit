@@ -35,6 +35,26 @@ import Testing
         Self.expectTones(in: Array(decoded[30..<30 + Self.steady].joined()))
     }
 
+    /// Half a second from the encoder that a Mac uses, which isn't the
+    /// system's, with a packet lost on the way.
+    @Test func decodesWhatAMacEncodes() throws {
+        struct Tone: Decodable { let packets: [String] }
+        let url = try #require(Bundle.module.url(forResource: "sound-tone-v1", withExtension: "json",
+                                                 subdirectory: "Fixtures"))
+        let packets = try JSONDecoder().decode(Tone.self, from: Data(contentsOf: url)).packets.map { packet in
+            let digits = Array(packet)
+            return try Data(stride(from: 0, to: digits.count, by: 2).map {
+                try #require(UInt8(String(digits[$0...$0 + 1]), radix: 16))
+            })
+        }
+        #expect(packets.count == 100)
+        let decoder = try #require(SoundDecoder())
+        let decoded = Self.decode(packets.enumerated().map { $0 == 50 ? nil : $1 }, with: decoder)
+        #expect(decoded.dropFirst().allSatisfy { $0.count == 480 })
+        for start in [20, 35, 70, 90] { Self.expectTones(in: Array(decoded[start..<start + Self.steady].joined())) }
+        #expect(decoded.dropFirst(5).joined().allSatisfy { abs($0) < 0.75 })
+    }
+
     /// A lost packet is filled with sound like that before it, and the sound
     /// after it is as it would have been.
     @Test(arguments: [1, 2, 4]) func fillsInForLostPackets(inARow lost: Int) throws {
