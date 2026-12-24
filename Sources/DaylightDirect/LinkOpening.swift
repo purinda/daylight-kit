@@ -158,8 +158,8 @@ final class LinkOpening: @unchecked Sendable {
         return Self.parameters(quic, from: local, allowsCellular: pin.allowsCellular)
     }
 
-    /// LAN links never use the mobile network. Internet links must bind
-    /// exactly the local port that opened the path through both NATs.
+    /// LAN links never use the mobile network. Internet links use either
+    /// the mapped port directly or a loopback endpoint tied to that port.
     static func parameters(_ quic: NWProtocolQUIC.Options, from local: NWEndpoint,
                            allowsCellular: Bool = false) -> NWParameters {
         let parameters = NWParameters(quic: quic)

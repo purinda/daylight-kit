@@ -19,13 +19,32 @@ decision before the first release.
 | `DaylightIdentity` | Ready | The device's RSA-2048 key and self-signed certificate, the label a Mac shows for it, the pair ID, and RSA-PSS signatures bound to a pair, sender and purpose. For the kit's own modules: the pairing secret's signature and a TLS identity. |
 | `DaylightAccount` | Ready, but not yet tried with Apple or a real coordinator | Exchanging a native Sign in with Apple for an account session, keeping it in this device's Keychain, and checking and ending it; deleting the account, and finding out later whether a deletion that got no answer worked; the host directory, and relaying wake requests to a host. The app shows Apple's sheet, and decides when to check. |
 | `DaylightPairing` | Partly ready | Bonjour search for Daylight hosts on the local network; PIN pairing with a host, which pins the host's certificate and reads its ID and name over that pinned connection; finding a paired Mac where it last answered, by name first, or at an address such as one Bonjour found, only once it proves itself over pinned TLS; and saying what answers at an address: a paired Mac once it proves itself, or else the ID and name the host claims, which prove nothing. All of them go on only where the address leads straight to the host: the host's own IPv4 address, or a name that leads to it, never a router's forwarded port or an IPv6 address. Telling a Daylight Mac from other GameStream hosts before pairing waits on a decision. |
-| `DaylightDirect` | Partly ready | The direct connection to a host. Ready: connecting to a paired Mac on this network, by a signed request and its signed answer, then QUIC with TLS 1.3 on which each end accepts only the other's pairing certificate; and a desktop session over that connection, from its launch to its end, with input, pings and unread media. Nothing shows the media yet: that is `DaylightMedia`'s part. Planned: rendezvous over the internet. |
+| `DaylightDirect` | Implemented | A paired Mac on LAN or the internet. Signed invitations, UDP reachability, QUIC with mutual TLS 1.3, launch, input, media datagrams and session lifecycle. |
 | `DaylightMedia` | Started | Video and audio receive, repair and decode. Ready: a desktop's pictures, decoded in order by the device's hardware decoder, from video packets that came late, twice, out of order or not at all, as far as their parity allows; asking the Mac for a keyframe when the pictures can't go on without one; and ending a desktop whose pictures have stopped. An app plays a launched desktop with `DesktopMedia.play`, which returns once the first picture has been decoded, and is then given each picture to show. Every tenth of a second the Mac is told what has come and how long the path's queue is, which it sets its bitrate by. There is no sound yet, and nothing reads what the Mac says of its bitrate. |
 | `CNanors` | Ready | Reed–Solomon codes in C, for `DaylightMedia` only: nanors, unchanged. |
 | `DaylightInput` | Ready | Input messages for a Daylight host, byte for byte as its decoder reads them: the pointer's position and movement, mouse buttons, scrolling by notches or points, and keys by their USB HID usage, alone or as one press with its modifier keys held around it, or by the character a key types on the Mac's own layout, for shortcuts. Scrolling keeps what is too small to send for the next scroll, and never lets the host take a scroll by points for notches. Text is typed exactly as given on any keyboard layout, by hosts newer than 1.3.0. |
 | `DaylightSharing` | Implemented | Clipboard text and files in both directions on the paired desktop's extra QUIC stream. The app chooses the received folder and handles pasteboard access. |
 
 The plan and the decisions behind it are in `daylight-ios/docs/design.md`.
+
+## Internet connections
+
+After pairing locally, a signed-in device can use
+`DirectConnector.connect(overInternetVia:)`. The directory carries a signed
+invitation and answer. The pair authenticates fresh certificate fingerprints
+for each attempt before sending probes. Both endpoints must be public IPv4
+addresses. The only exception is the isolated loopback test network.
+Clients need outbound UDP and a compatible NAT. There is no relay fallback.
+
+The iOS simulator can ignore the source port requested by a QUIC group.
+Changing it after STUN breaks the router mapping. On iOS, `MappedQUICPath`
+keeps the original UDP socket connected exclusively to the verified Mac
+endpoint. A private loopback socket transfers encrypted packets between
+Network.framework and that socket, pinning the local port on the first QUIC
+Initial. Both sockets close with the link. The desktop, clipboard and file
+traffic stays on the direct path. On macOS, QUIC takes over the original
+port itself. The regression checks the port observed by the host in both
+modes, including rejection of the wrong ephemeral certificate.
 
 ## Sharing a desktop
 
@@ -73,6 +92,7 @@ Record every file adapted from elsewhere here, for the licence review.
 | `DaylightDirect/WakeAnswer.swift` | The Daylight host's `LocalWakeAnswer.swift`, its `docs/direct-connections.md` and its `Tests/DaylightHostingTests/LocalDevice.swift` at commit d4efe23, for the answer's layout and what a device must check in it | As above. Written from those facts only, as the lead described them. |
 | `DaylightDirect/LocalWake.swift`, and what `DirectConnectionError.swift` says a host's silence can mean | The Daylight host's `docs/direct-connections.md` and `LocalWakeService.swift` at commit 6e4427e, for the port, how the host tells a repeat, how long it listens, and when it refuses in silence | As above. Written from those facts only. |
 | `DaylightDirect/LinkOpening.swift`, `DirectLink.swift`, `DirectConnector.swift` | The Daylight host's `DirectTransport.swift` at commit 6e4427e, whose client side they follow: the protocol's name and greeting, the stream and datagram limits, TLS settings and stream order, presenting a certificate only after the host's is accepted, and which states are normal while opening; and its `docs/direct-connections.md`, for how long and how often to try | As above. Adapted for the client only, on the network and system the kit supports. |
+| `DaylightDirect/InternetConnection.swift`, `InternetInvitation.swift`, `STUNBinding.swift`, `RendezvousPort.swift`, `MappedQUICPath.swift`, `DaylightAccount/DirectoryClient.swift` | Mac dba4b20, especially DirectInvitation, DirectEndpoint, DirectMeeting, StunServer, DirectConnector, DirectSession, DirectTransport and DirectPeerIdentity. Coordinator fa91e97 discovery and inbox routes. | Swift implementation using Apple frameworks. The wire formats, signature inputs, polling contract and timing match the host. The iOS port handling is specific to the kit. |
 | `DaylightDirect/Launch.swift`, `ControlMessage.swift` | The Daylight host's `DirectControl.swift` and `DirectMediaConfiguration.swift` on main (63250d9), for each message's layout, length and limits; `HostRuntime.swift` there, for how it decides a launch and what its sharing directions mean; `HostVideoEncoder.swift` and `SharingProtocol.swift` there, for the codec and sharing values; and `DirectHostSession.swift` at commit d4efe23, for when it acts on each message | As above. Written from those facts only. The host uses one set of messages for both ends. The kit has one for each end, and refuses a launch outside the host's limits when it is made. |
 | `Tests/DaylightDirectTests/LaunchTests.swift`, `ControlMessageTests.swift` | The Daylight host's `Tests/DaylightHostingTests/DirectControlTests.swift` on main (63250d9), for the launch request and reply used as examples | As above. The bytes were worked out by hand from the layout, and the host's rules are stated in the tests' own words. |
 | `DaylightDirect/ControlChannel.swift`, `DirectSession.swift` | The Daylight host's `DirectControlChannel.swift` and `DirectClientSession.swift` on main (63250d9), for how the client end reads the stream, pings, bounds what waits to be sent, launches, plays and ends; and `DirectHostSession.swift` at commit d4efe23, for how the host answers and how long it waits | As above. Adapted, with the media kept behind a protocol, a launch reply checked against its request, and no round-trip time. |

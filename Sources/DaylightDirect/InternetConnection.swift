@@ -18,6 +18,13 @@ struct InternetConnection: Sendable {
     let directory: any InvitationDirectory
     var server: STUNServer = .cloudflare
     var timeout: Duration = .seconds(25)
+    // On iOS the system can substitute a new QUIC source port even with
+    // requiredLocalEndpoint set. Keep the mapped socket for the whole link.
+    #if os(iOS)
+    var keepSocket = true
+    #else
+    var keepSocket = false
+    #endif
 
     /// One deadline covers DNS, STUN, HTTPS, peer probes and QUIC.
     func connect() async throws(DirectConnectionError) -> DirectLink {
@@ -63,10 +70,12 @@ struct InternetConnection: Sendable {
             try Task.checkCancellation()
             guard let acceptance = try? invitation.accept(reply) else { throw DirectConnectionError.linkFailed }
             try await socket.punch(acceptance)
+            let path = keepSocket ? try MappedQUICPath(socket, peer: acceptance.peer) : nil
             socket.close()
             // Let the host replace its own UDP socket with the QUIC listener.
             try await Task.sleep(for: .milliseconds(100))
-            let link = try await authenticate(acceptance, from: socket.local, as: identity)
+            let link = try await authenticate(acceptance, from: socket.local, as: identity, path: path)
+            if let path { link.retainPath(path) }
             try Task.checkCancellation()
             return link
         } catch {
@@ -92,9 +101,10 @@ struct InternetConnection: Sendable {
     }
 
     private func authenticate(_ acceptance: InternetInvitation.Acceptance, from local: NWEndpoint,
-                              as identity: DeviceIdentity) async throws(DirectConnectionError) -> DirectLink {
+                              as identity: DeviceIdentity, path: MappedQUICPath?) async throws(DirectConnectionError) -> DirectLink {
         do {
-            return try await LinkOpening.open(to: acceptance.peer.endpoint, from: local, as: identity,
+            let source: NWEndpoint = path == nil ? local : .hostPort(host: .ipv4(.loopback), port: .any)
+            return try await LinkOpening.open(to: path?.endpoint ?? acceptance.peer.endpoint, from: source, as: identity,
                                               pin: .internetSHA256(acceptance.fingerprint), timeout: .seconds(6))
         } catch {
             switch error {

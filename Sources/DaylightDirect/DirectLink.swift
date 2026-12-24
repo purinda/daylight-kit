@@ -22,6 +22,7 @@ public final class DirectLink: @unchecked Sendable {
     private struct State {
         var closed = false
         var spare: NWConnection?
+        var path: MappedQUICPath?
     }
 
     init(_ group: NWConnectionGroup, control: NWConnection, datagrams: NWConnection, queue: DispatchQueue) {
@@ -33,10 +34,15 @@ public final class DirectLink: @unchecked Sendable {
 
     deinit { close() }
 
+    func retainPath(_ path: MappedQUICPath) {
+        state.withLock { if !$0.closed { $0.path = path } }
+    }
+
     /// Closes the connection and everything on it. The host learns at once.
     func close() {
         let spare = state.withLock { state in
             state.closed = true
+            state.path = nil
             defer { state.spare = nil }
             return state.spare
         }

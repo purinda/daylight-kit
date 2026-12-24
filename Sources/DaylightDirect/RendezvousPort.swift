@@ -3,7 +3,7 @@ import Foundation
 import Network
 
 /// One socket, owned by one connection attempt. STUN must observe the same
-/// local port that opens the peer path. QUIC takes that port once we close it.
+/// local port that opens the peer path. Keep it for QUIC on iOS.
 final class RendezvousPort {
     private var socket: Int32
     let local: NWEndpoint
@@ -103,6 +103,22 @@ final class RendezvousPort {
               withUnsafeBytes(of: source.sin_addr.s_addr, { peer.address.rawValue.elementsEqual($0) })
         else { return Data() }
         return Data(buffer.prefix(count))
+    }
+
+    /// Transfer ownership once. The connected socket only accepts packets
+    /// from the endpoint authenticated by the paired Mac.
+    func takeSocket(to peer: InternetEndpoint) throws(DirectConnectionError) -> Int32 {
+        guard peer.scope == scope, socket >= 0 else { throw .unreachable }
+        var address = Self.socketAddress(peer.address, peer.port)
+        let size = socklen_t(address.sin_len)
+        guard Self.withAddress(&address, { Darwin.connect(socket, $0, size) }) == 0 else { throw .unreachable }
+        return releaseSocket()
+    }
+
+    func releaseSocket() -> Int32 {
+        precondition(socket >= 0)
+        defer { socket = -1 }
+        return socket
     }
 
     private static func socketAddress(_ ip: IPv4Address, _ port: UInt16) -> sockaddr_in {

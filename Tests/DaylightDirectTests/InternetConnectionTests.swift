@@ -107,10 +107,20 @@ struct InternetConnectionTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
-    func pinsBothOneUseIdentitiesAndReusesThePunchedPorts(correctPin: Bool) async throws {
-        let (directory, connection) = try attempt(.answer)
-        let task = Task { try await connection.connect() }
+    // macOS can test both strategies. On iOS the native handoff can
+    // silently change the source port, so it always keeps the socket.
+    #if os(iOS)
+    private static let socketModes = [true]
+    #else
+    private static let socketModes = [true, false]
+    #endif
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false], socketModes)
+    func pinsBothOneUseIdentitiesAndReusesThePunchedPorts(correctPin: Bool, keepSocket: Bool) async throws {
+        let (directory, original) = try attempt(.answer)
+        var connection = original
+        connection.keepSocket = keepSocket
+        let task = Task { [connection] in try await connection.connect() }
         defer { task.cancel() }
         try await until { probe.received.count >= 2 }
         await probe.stop()
@@ -136,7 +146,19 @@ struct InternetConnectionTests {
                 Issue.record("The open control connection has no local port")
                 return
             }
-            #expect(local.rawValue == observed.source)
+            var peers = host.peers.makeAsyncIterator()
+            let peer = try #require(await peers.next())
+            guard case .hostPort(_, let remote)? = peer.control.currentPath?.remoteEndpoint else {
+                Issue.record("The host did not see a QUIC peer")
+                return
+            }
+            // Only the port seen by the Mac can traverse the two routers.
+            #expect(remote.rawValue == observed.source)
+            if keepSocket {
+                #expect(local.rawValue != observed.source)
+            } else {
+                #expect(local.rawValue == observed.source)
+            }
         } else {
             await #expect(throws: DirectConnectionError.linkFailed) { try await task.value }
             #expect(host.certificates.isEmpty)
