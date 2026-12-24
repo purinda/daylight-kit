@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// No errors crossing to the application contain a local path.
 enum ShareFileError: Error {
@@ -12,6 +13,24 @@ private func metadata(_ handle: FileHandle) throws -> stat {
     return value
 }
 
+/// Only the reader worker coordinates access, once per selection. The
+/// system explicitly permits cancel() from any thread. It interrupts a
+/// document provider wait without making the session wait for the cloud.
+final class ShareOpenRequest: @unchecked Sendable {
+    private let coordinator = NSFileCoordinator()
+    private let cancelled = OSAllocatedUnfairLock(initialState: false)
+
+    func open(_ url: URL) throws -> ShareSource {
+        guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+        return try ShareSource(url, coordinator: coordinator)
+    }
+
+    func cancel() {
+        cancelled.withLock { $0 = true }
+        coordinator.cancel()
+    }
+}
+
 /// The open descriptor and the picker grant have the same lifetime. A
 /// replacement at the URL cannot redirect subsequent reads to another file.
 final class ShareSource: Sendable {
@@ -20,7 +39,7 @@ final class ShareSource: Sendable {
     private let original: stat
     let size: UInt64
 
-    init(_ url: URL) throws {
+    init(_ url: URL, coordinator: NSFileCoordinator = NSFileCoordinator()) throws {
         guard url.isFileURL, ShareWire.valid(name: url.lastPathComponent) else { throw ShareFileError.unavailable }
         let access = url.startAccessingSecurityScopedResource()
         do {
@@ -28,7 +47,7 @@ final class ShareSource: Sendable {
             // opening it. Never hold the coordinator across a network wait.
             var error: NSError?
             var opened: FileHandle?
-            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { item in
+            coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { item in
                 let fd = open(item.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
                 if fd >= 0 { opened = FileHandle(fileDescriptor: fd, closeOnDealloc: true) }
             }

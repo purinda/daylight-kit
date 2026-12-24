@@ -12,6 +12,12 @@ struct ShareFilesTests {
         try body(folder)
     }
 
+    @Test func cancelsBeforeTheDocumentProviderIsAskedToOpenAFile() {
+        let request = ShareOpenRequest()
+        request.cancel()
+        #expect(throws: CancellationError.self) { try request.open(files.temporaryDirectory) }
+    }
+
     @Test func sendsOnlyRegularFilesAndStopsOnChange() throws {
         try withFolder { folder in
             let selected = folder.appending(path: "Paper.pdf")
