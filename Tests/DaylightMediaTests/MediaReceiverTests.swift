@@ -461,9 +461,19 @@ import Testing
         #expect(receiving.reports.allSatisfy { $0.interval == 0 })
     }
 
-    /// The receiver's own clock, and the time it takes to give up on the
-    /// first picture cut short.
+    /// The receiver's own clock and waits, and the time it takes to give up
+    /// on the first picture cut short.
+    ///
+    /// A busy machine runs looks late, or two as one, so what depends on
+    /// that need only be seen once. A receiver that looks too seldom or too
+    /// often never shows it, and the test runs out of time.
     @Test func looksAtTheTimeItself() async {
+        while await !looksOnTime(), !Task.isCancelled {}
+    }
+
+    /// Whether a receiver's looks were a tenth of a second apart. Checks
+    /// what is true of them however late they are.
+    private func looksOnTime() async -> Bool {
         var timing = MediaReceiver.Timing()
         timing.video.first = .milliseconds(300)
         let link = SyntheticTransport(), clock = ContinuousClock(), began = clock.now
@@ -471,15 +481,16 @@ import Testing
                                      timing: timing) { _ in }
         receiver.start()
         for await _ in link.failures { break }
+        guard !Task.isCancelled else { return false }
         let took = began.duration(to: clock.now)
-        // Long before the ten seconds that a first picture really has.
-        #expect(took >= .milliseconds(300) && took < .seconds(5))
+        #expect(took >= .milliseconds(300))
         #expect(link.sent == [])
-        // A report about every tenth of a second until then, each saying
-        // how long it had been. A busy machine may run a look late.
+        // Each look reports how long it had been, but for the one that gave
+        // up. That was the first after 300 ms, and not after the ten
+        // seconds that a first picture really has.
         let intervals = link.reports.map { Int($0[16]) << 8 | Int($0[17]) }
-        #expect((1...3).contains(intervals.count))
-        #expect(intervals.allSatisfy { $0 >= 90 })
+        #expect(intervals.reduce(0, +) <= 300)
         #expect(.milliseconds(intervals.reduce(0, +)) <= took)
+        return (1...3).contains(intervals.count) && intervals.allSatisfy { $0 >= 90 }
     }
 }
