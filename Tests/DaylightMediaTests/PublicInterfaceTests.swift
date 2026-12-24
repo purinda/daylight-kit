@@ -12,4 +12,10 @@ import Testing
         let pixels: (DecodedPicture) -> CVPixelBuffer = \.pixels
         _ = (play, show, pixels)
     }
+
+    @Test func anAppCanFollowThePointer() {
+        let follow: (DesktopMedia) -> ((@Sendable (PointerPlace) -> Void)?) -> Void = DesktopMedia.followPointer
+        let places = [PointerPlace.shown(x: 0.5, y: 0.5), .elsewhere]
+        _ = (follow, places)
+    }
 }

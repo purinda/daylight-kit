@@ -1,7 +1,7 @@
 import Foundation
 
-/// Where the Mac's pointer is, as the Mac says on the control stream once
-/// it has been asked with ``MediaMessage/pointerPlaces(wanted:)``.
+/// Where the Mac's pointer is, as ``DesktopMedia/followPointer(_:)`` has
+/// the Mac say. The Mac says it on the control stream:
 ///
 ///     0     version (1)
 ///     1     kind (5)
@@ -9,14 +9,14 @@ import Foundation
 ///     3..<5 how far across the picture it is, in 65,535ths
 ///     5..<7 how far down the picture it is, in 65,535ths
 ///
-/// Integers are big-endian. Both distances are of the whole picture, with
-/// any black beside the display in it, and are to the point that the
-/// pointer clicks. They mean nothing while the pointer is on another
-/// display. Bytes after these are for later versions. The README says when
-/// a Mac sends one.
-enum PointerPlace: Equatable, Sendable {
+/// Integers are big-endian. Both distances mean nothing while the pointer
+/// is on another display. Bytes after these are for later versions. The
+/// README says when a Mac sends one.
+public enum PointerPlace: Equatable, Sendable {
     /// On the display in the picture: `x` runs from 0 at the picture's left
     /// edge to 1 at its right, and `y` from 0 at its top to 1 at its bottom.
+    /// The picture includes any black beside the display in it. The place is
+    /// the point that the pointer clicks.
     case shown(x: Double, y: Double)
     /// On another of the Mac's displays, which the picture doesn't show.
     case elsewhere
@@ -37,5 +37,34 @@ enum PointerPlace: Equatable, Sendable {
         case 1: self = .shown(x: Double(across) / Double(UInt16.max), y: Double(down) / Double(UInt16.max))
         default: return nil
         }
+    }
+}
+
+/// Who hears where the Mac's pointer is, and whether the Mac is to say.
+final class PointerFollowing: @unchecked Sendable {
+    /// Held while a place is handed over, so that nobody hears of another
+    /// once ``follow(_:asking:)`` has returned. `take` may change who hears
+    /// from inside itself.
+    private let turn = NSRecursiveLock()
+    private var take: (@Sendable (PointerPlace) -> Void)?
+
+    /// Gives `take` the places from now on, in place of whoever heard them
+    /// before, and has `link` tell the Mac to begin or, for nil, to stop. The
+    /// Mac hears it in the order that this is called.
+    func follow(_ take: (@Sendable (PointerPlace) -> Void)?, asking link: any MediaTransport) {
+        turn.withLock {
+            guard take != nil || self.take != nil else { return }
+            self.take = take
+            link.send(MediaMessage.pointerPlaces(wanted: take != nil).bytes)
+        }
+    }
+
+    func came(_ place: PointerPlace) {
+        turn.withLock { take?(place) }
+    }
+
+    /// The desktop has ended.
+    func stop() {
+        turn.withLock { take = nil }
     }
 }

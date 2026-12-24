@@ -254,6 +254,140 @@ import Testing
         #expect(later.all == [1])
     }
 
+    // MARK: The pointer
+
+    private static let begin = Data([1, 4, 1]), stop = Data([1, 4, 0])
+
+    /// The Mac's pointer is `across` and `down` the picture, in 65,535ths.
+    private static func place(_ across: UInt16, _ down: UInt16) -> Data {
+        Data([1, 5, 1] + [across, down].flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] })
+    }
+
+    /// The places something was given.
+    private final class Places: Sendable {
+        private let places = OSAllocatedUnfairLock(initialState: [PointerPlace]())
+
+        func take(_ place: PointerPlace) { places.withLock { $0.append(place) } }
+        var all: [PointerPlace] { places.withLock(\.self) }
+    }
+
+    /// A desktop that has shown its first picture.
+    private func played() async throws -> (Playing, DesktopMedia) {
+        var playing = Playing()
+        let play = playing.play()
+        playing.sendPicture()
+        return (playing, try await Self.outcome(of: play).get())
+    }
+
+    @Test func asksWhereThePointerIsOnlyForWhoeverWantsToKnow() async throws {
+        let (playing, media) = try await played()
+        // Nobody has asked, so the Mac isn't either, and what it says
+        // anyway goes nowhere.
+        #expect(playing.session.link.sent == [])
+        playing.session.say(Self.place(1, 2))
+
+        let places = Places()
+        media.followPointer { places.take($0) }
+        #expect(playing.session.link.sent == [Self.begin])
+        #expect(places.all == [])
+        playing.session.say(Self.place(0, 0xFFFF))
+        playing.session.say(Self.place(0xFFFF, 0))
+        playing.session.say(Data([1, 5, 0, 0, 0, 0, 0]))
+        #expect(places.all == [.shown(x: 0, y: 1), .shown(x: 1, y: 0), .elsewhere])
+
+        media.followPointer(nil)
+        #expect(playing.session.link.sent == [Self.begin, Self.stop])
+        // One that was already on its way.
+        playing.session.say(Self.place(0, 0))
+        #expect(places.all.count == 3)
+        // There is nothing to stop twice.
+        media.followPointer(nil)
+        #expect(playing.session.link.sent == [Self.begin, Self.stop])
+    }
+
+    @Test func givesThePlacesOnlyToWhoeverAskedLast() async throws {
+        let (playing, media) = try await played()
+        let first = Places(), second = Places()
+        media.followPointer { first.take($0) }
+        playing.session.say(Self.place(0, 0))
+        // The Mac is asked again, so that the second hears at once.
+        media.followPointer { second.take($0) }
+        #expect(playing.session.link.sent == [Self.begin, Self.begin])
+        playing.session.say(Self.place(0xFFFF, 0xFFFF))
+        #expect(first.all == [.shown(x: 0, y: 0)])
+        #expect(second.all == [.shown(x: 1, y: 1)])
+    }
+
+    @Test func whoeverHearsAPlaceMayStopThere() async throws {
+        let (playing, media) = try await played()
+        let places = Places()
+        media.followPointer {
+            places.take($0)
+            media.followPointer(nil)
+        }
+        playing.session.say(Self.place(0, 0))
+        playing.session.say(Self.place(1, 1))
+        #expect(places.all == [.shown(x: 0, y: 0)])
+        #expect(playing.session.link.sent == [Self.begin, Self.stop])
+    }
+
+    /// Nothing the Mac says about its media ends the desktop or is taken
+    /// for a place that it isn't.
+    @Test func passesOverWhatElseTheMacSaysOfItsMedia() async throws {
+        var (playing, media) = try await played()
+        let places = Places(), shown = Shown()
+        media.followPointer { places.take($0) }
+        media.show { shown.show($0) }
+        let others: [[UInt8]] = [[], [1], [1, 5], [1, 5, 1, 0, 0, 0], [2, 5, 1, 0, 0, 0, 0], [1, 5, 2, 0, 0, 0, 0],
+                                 [1, 3, 0, 0, 0xEA, 0x60], [1, 200] + Array(repeating: 9, count: 1022)]
+        for bytes in others { playing.session.say(Data(bytes)) }
+        #expect(places.all == [])
+        playing.sendPicture()
+        await shown.wait(for: 2)
+        #expect(playing.session.reason == nil)
+        playing.session.say(Self.place(0, 0))
+        #expect(places.all == [.shown(x: 0, y: 0)])
+    }
+
+    /// A Mac that doesn't know how to say never answers, and the desktop
+    /// goes on.
+    @Test func goesOnWithAMacThatNeverSaysWhereItsPointerIs() async throws {
+        var (playing, media) = try await played()
+        let places = Places(), shown = Shown()
+        media.followPointer { places.take($0) }
+        media.show { shown.show($0) }
+        for number in 2...4 {
+            playing.sendPicture()
+            await shown.wait(for: UInt32(number))
+        }
+        #expect(places.all == [])
+        #expect(playing.session.link.sent == [Self.begin])
+        #expect(playing.session.reason == nil)
+    }
+
+    @Test func nobodyHearsOfThePointerOnceTheDesktopHasEnded() async throws {
+        let (playing, media) = try await played()
+        let places = Places()
+        media.followPointer { places.take($0) }
+        playing.session.end(.hostStopped)
+        playing.session.say(Self.place(0, 0))
+        #expect(places.all == [])
+        #expect(playing.heard.all == [.hostStopped])
+        // Stopping then does no harm.
+        media.followPointer(nil)
+    }
+
+    /// Whatever a session still passes on.
+    @Test func aStoppedReceiverPassesNoPlaceOn() {
+        let receiver = MediaReceiver(codec: .h264, over: SyntheticTransport()) { _ in }
+        let places = Places()
+        receiver.followPointer { places.take($0) }
+        receiver.receive(Self.place(0, 0))
+        receiver.stop()
+        receiver.receive(Self.place(1, 1))
+        #expect(places.all == [.shown(x: 0, y: 0)])
+    }
+
     @Test func givesUpADesktopWhosePicturesNeverCome() async {
         let playing = Playing()
         let play = playing.play()

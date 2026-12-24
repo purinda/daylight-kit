@@ -79,6 +79,12 @@ final class SyntheticSession: PlayableSession {
         ended?(reason)
     }
 
+    /// The Mac says something about the media on the control stream. Like
+    /// the session, this passes nothing on once the desktop has ended.
+    func say(_ message: Data) {
+        state.withLockUnchecked(\.media)?.receive(message)
+    }
+
     /// How many times it was asked to play, having not yet ended.
     var plays: Int { state.withLockUnchecked(\.plays) }
     /// How many times it was stopped from this end.

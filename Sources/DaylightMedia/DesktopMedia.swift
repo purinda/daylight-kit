@@ -2,16 +2,19 @@ import DaylightDirect
 import Foundation
 import os
 
-/// The pictures of a desktop that is playing.
+/// The pictures of a desktop that is playing, and where the Mac's pointer
+/// is in them.
 ///
 /// ``play(_:ended:)`` makes one. It keeps the newest picture, so that
 /// whatever shows the desktop has a picture at once, whenever it begins.
 /// Letting go of it doesn't end the desktop: the session does that.
 public final class DesktopMedia: Sendable {
     private let pictures: Pictures
+    private let receiver: MediaReceiver
 
-    private init(_ pictures: Pictures) {
+    private init(_ pictures: Pictures, _ receiver: MediaReceiver) {
         self.pictures = pictures
+        self.receiver = receiver
     }
 
     /// Plays a launched desktop: asks the Mac for its pictures and decodes
@@ -53,7 +56,7 @@ public final class DesktopMedia: Sendable {
             session.stop()
             throw failure
         }
-        return DesktopMedia(pictures)
+        return DesktopMedia(pictures, receiver)
     }
 
     /// Gives `show` the newest picture at once, and then each later one as
@@ -66,6 +69,22 @@ public final class DesktopMedia: Sendable {
     /// the desktop has ended no more pictures come, and the newest stays.
     public func show(_ show: (@Sendable (DecodedPicture) -> Void)?) {
         pictures.show(show)
+    }
+
+    /// Asks the Mac to say where its pointer is, and gives `take` each place
+    /// it says: the first at once, and another whenever the pointer has
+    /// moved, up to 60 a second. It takes the place of the `take` given
+    /// before, which isn't called again once this returns. Nil only stops
+    /// the one before, and has the Mac stop.
+    ///
+    /// A Mac whose Daylight doesn't know how never answers, so `take` isn't
+    /// called. Nor is it once the desktop has ended.
+    ///
+    /// `take` is called on the connection's queue, one place at a time and in
+    /// order: don't wait there for another thread. Only the newest place is
+    /// where the pointer is, so let it replace one that hasn't been used.
+    public func followPointer(_ take: (@Sendable (PointerPlace) -> Void)?) {
+        receiver.followPointer(take)
     }
 }
 

@@ -26,8 +26,8 @@ extension MediaLink: MediaTransport {}
 /// for a keyframe, and in the end gives the desktop up: see
 /// ``VideoRecovery``. Every tenth of a second it tells the Mac what has
 /// come and how the path is doing, which the Mac sets its bitrate by: see
-/// ``PathMeasure``. Sound and the Mac's own messages about its media are
-/// not read yet.
+/// ``PathMeasure``. Of what the Mac says about its media, it reads only
+/// where the pointer is, for whoever asked. Sound is not read yet.
 final class MediaReceiver: SessionMedia, @unchecked Sendable {
     /// So many datagrams in a row that can't be read end the desktop.
     static let mostUnreadable = 256
@@ -53,6 +53,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     private let decoding: DecodingQueue
     private let recovery: VideoRecovery
     private let life: OSAllocatedUnfairLock<Life>
+    private let pointer = PointerFollowing()
     // The rest belongs to `queue`.
     private var pictures: PictureStream
     private var unreadable = 0
@@ -103,7 +104,16 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         receiveNext()
     }
 
-    func receive(_ message: Data) {}
+    /// Passes over anything but where the pointer is: what the Mac says of
+    /// its bitrate, and what a later version might say.
+    func receive(_ message: Data) {
+        if let place = PointerPlace(message) { pointer.came(place) }
+    }
+
+    /// As ``DesktopMedia/followPointer(_:)``.
+    func followPointer(_ take: (@Sendable (PointerPlace) -> Void)?) {
+        pointer.follow(take, asking: link)
+    }
 
     /// No picture is given out after this, except one already on its way.
     /// It doesn't wait for the decoder.
@@ -115,6 +125,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         }
         checks?.cancel()
         decoding.stop()
+        pointer.stop()
     }
 
     private var isStopped: Bool { life.withLockUnchecked(\.stopped) }
