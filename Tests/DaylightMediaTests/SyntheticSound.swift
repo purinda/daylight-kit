@@ -95,3 +95,59 @@ private final class SyntheticSoundEncoder {
         return noErr
     }
 }
+
+extension SyntheticSound {
+    /// `opus` as the packet of sound that a Mac sends it in.
+    static func packet(_ opus: Data, sequence: UInt16) -> Data {
+        let padding = SoundPacket.payloadSize - opus.count
+        return Data([0x80, 0x61, UInt8(sequence >> 8), UInt8(sequence & 0xFF)]) + Data(count: 8) + opus
+            + Data(repeating: UInt8(padding), count: padding)
+    }
+}
+
+/// An output that a test reads instead of a loudspeaker.
+final class SyntheticSoundOutput: SoundOutput, @unchecked Sendable {
+    private struct State {
+        var ring: SoundRing?
+        var changed: (@Sendable () -> Void)?
+        var starts = 0
+        var works = true
+    }
+
+    private let state = NSLock()
+    private var held = State()
+
+    func start(_ ring: SoundRing, changed: @escaping @Sendable () -> Void) -> Bool {
+        state.withLock {
+            guard held.works else { return false }
+            held.ring = ring
+            held.changed = changed
+            held.starts += 1
+            return true
+        }
+    }
+
+    func stop() {
+        state.withLock { held.ring = nil }
+    }
+
+    var starts: Int { state.withLock { held.starts } }
+    var isPlaying: Bool { state.withLock { held.ring != nil } }
+
+    func breakDown(_ isBroken: Bool = true) {
+        state.withLock { held.works = !isBroken }
+    }
+
+    /// The output is another from now on.
+    func change() {
+        state.withLock { held.changed }?()
+    }
+
+    /// What it would have played: `frames` of them.
+    func read(_ frames: Int) -> [Float] {
+        var samples = [Float](repeating: 0, count: frames * 2)
+        guard let ring = state.withLock({ held.ring }) else { return samples }
+        samples.withUnsafeMutableBufferPointer { ring.read(into: $0) }
+        return samples
+    }
+}
