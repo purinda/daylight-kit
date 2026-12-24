@@ -23,9 +23,39 @@ decision before the first release.
 | `DaylightMedia` | Started | Video and audio receive, repair and decode. Ready: a desktop's pictures, decoded in order by the device's hardware decoder, from video packets that came late, twice, out of order or not at all, as far as their parity allows; asking the Mac for a keyframe when the pictures can't go on without one; and ending a desktop whose pictures have stopped. An app plays a launched desktop with `DesktopMedia.play`, which returns once the first picture has been decoded, and is then given each picture to show. Every tenth of a second the Mac is told what has come and how long the path's queue is, which it sets its bitrate by. There is no sound yet, and nothing reads what the Mac says of its bitrate. |
 | `CNanors` | Ready | Reed–Solomon codes in C, for `DaylightMedia` only: nanors, unchanged. |
 | `DaylightInput` | Ready | Input messages for a Daylight host, byte for byte as its decoder reads them: the pointer's position and movement, mouse buttons, scrolling by notches or points, and keys by their USB HID usage, alone or as one press with its modifier keys held around it, or by the character a key types on the Mac's own layout, for shortcuts. Scrolling keeps what is too small to send for the next scroll, and never lets the host take a scroll by points for notches. Text is typed exactly as given on any keyboard layout, by hosts newer than 1.3.0. |
-| `DaylightSharing` | Planned | Clipboard and files on the connection's extra stream. |
+| `DaylightSharing` | Implemented | Clipboard text and files in both directions on the paired desktop's extra QUIC stream. The app chooses the received folder and handles pasteboard access. |
 
 The plan and the decisions behind it are in `daylight-ios/docs/design.md`.
+
+## Sharing a desktop
+
+Keep one `DesktopFileSharing` per playing `DirectSession`. Creation starts
+sharing. Pass the app's Received folder and handle `ShareUpdate` on the
+main actor. Call `stop()` when leaving the desktop to suppress pending
+callbacks and discard unfinished transfers.
+
+- `permissions` describes what this device may send or receive. The Mac
+  advertises its own directions. For example, the iPhone can send files
+  only if it requested that direction and the Mac permits receiving files
+  at launch and when the sharing stream opens.
+- Call `sendText(_:)` with the user's paste. Text is nonempty UTF-8 up to
+  32 KiB without NUL. Each `textFromMac` is a new copy, even when the text
+  repeats. The kit never reads or writes the system pasteboard.
+- Pass a document picker URL to `sendFile(at:)`. The kit holds security
+  scope during reads. The Mac can offer a file at the same time. Transfers
+  have separate local IDs. Use the ID from `transfer` with `cancel(_:)`.
+- Each direction allows one file up to 8 GiB. Data travels in chunks of
+  up to 64 KiB with at most 512 KiB awaiting a disk receipt. A full window
+  pauses file reads while clipboard and control messages can continue.
+- The receiver stages data privately, verifies its length and SHA-256,
+  flushes it and publishes it by exclusive rename. The Received folder
+  must be on the same volume as app temporary storage. An existing name
+  gets a numbered alternative. Only a completed download has a `savedAt`
+  URL. The sender waits for the Mac's commit before reporting success.
+- After `unreachable`, call `retry()` to try opening the stream again.
+  The Mac accepts one sharing stream per desktop. Once it closes or a
+  grant is revoked, `stopped` ends sharing for that session. The desktop
+  can continue.
 
 ## Provenance
 
@@ -79,6 +109,7 @@ Record every file adapted from elsewhere here, for the licence review.
 | `DaylightMedia/VideoRecovery.swift` | The Daylight Mac app's `DirectMediaKeyframes.swift` and `DirectVideoWatchdog.swift` at commit c7591a5 and `DirectMediaReceiver.swift` at commit f285542, for when a keyframe is asked for and how often, which number the request carries, what counts as progress, and how long a desktop without pictures is kept | As above. Written from those facts only, as one set of rules that is told the time. |
 | `Tests/DaylightMediaTests/SyntheticVideo.swift`, `SyntheticParity.swift` | The same facts as the code they test | As above. They share no code with it. The parity is worked out from the definition of the code, a byte at a time. |
 | `Tests/DaylightMediaTests/SyntheticEncoder.swift` | Apple's documentation for VideoToolbox | Written for the kit. The host's encoder was not opened. It makes the pictures that the decoding tests decode, so they share no code with what they test. |
+| `DaylightSharing` and its tests | Daylight Mac repository at 0e823f0. The sharing v1 section of `docs/host-architecture.md`, `HostRuntime.swift`, `SharingGate.swift` and `SharingTransport.swift` define framing and the grant exchange. The host's `wire.rs`, `sharing.rs` and `files.rs` specify message validation, credit and cancellation. | New Swift implementation of the Nerdstorm protocol. Tests use a scripted peer, temporary files and fixed wire examples. |
 
 Everything else was written for the kit.
 
