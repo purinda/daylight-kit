@@ -151,6 +151,43 @@ struct DirectoryClientTests {
         #expect(stub.requests.count == 2)
     }
 
+    @Test func pollsForOnlyThisDevicesAnswerUsingItsSession() async throws {
+        let stub = try StubCoordinator([.empty(204), .json(200, #"{"answer":"AQID"}"#)])
+        let directory = client(stub)
+        let id = UUID(uuidString: "11111111-2222-3333-4444-55555555555A")!
+        let waiting = try await directory.connectionAnswer(to: id, from: Self.hostID)
+        #expect(waiting == nil)
+        let answer = try await directory.connectionAnswer(to: id, from: Self.hostID)
+        #expect(answer == Data([1, 2, 3]))
+        #expect(stub.requests.count == 2)
+        for request in stub.requests {
+            #expect(request.method == "GET")
+            #expect(request.query == "wait=3")
+            #expect(request.path
+                    == "/v1/hosts/6f9619ff-8b86-d011-b42d-00c04fc964ff/requests/11111111-2222-3333-4444-55555555555a/answer")
+            #expect(request.headers["Authorization"] == "Bearer \(String(repeating: "ab", count: 32))")
+        }
+    }
+
+    @Test(arguments: ["", "*", Data(count: 513).base64EncodedString()])
+    func refusesMalformedOrOversizedAnswers(_ payload: String) async throws {
+        let stub = try StubCoordinator([.json(200, #"{"answer":"\#(payload)"}"#)])
+        await #expect(throws: AccountError.invalidResponse) {
+            try await client(stub).connectionAnswer(to: UUID(), from: Self.hostID)
+        }
+    }
+
+    @Test func aRefusedAnswerEndsTheSessionWithoutRetrying() async throws {
+        let stub = try StubCoordinator([.empty(401)])
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        await #expect(throws: AccountError.httpStatus(401)) {
+            try await client(stub, onUnauthorized: { count.withLock { $0 += 1 } })
+                .connectionAnswer(to: UUID(), from: Self.hostID)
+        }
+        #expect(count.withLock { $0 } == 1)
+        #expect(stub.requests.count == 1)
+    }
+
     @Test func withdrawsARequestOnRequest() async throws {
         let stub = try StubCoordinator([.empty(204)])
         try await client(stub).cancelConnectionRequest(UUID(uuidString: "11111111-2222-3333-4444-555555555555")!,

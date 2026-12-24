@@ -39,6 +39,7 @@ final class StubCoordinator: Sendable {
     struct Recorded: Sendable {
         let method: String
         let path: String
+        let query: String?
         let headers: [String: String]
         let body: Data
     }
@@ -105,7 +106,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
-        let reply = coordinator.answer(.init(method: request.httpMethod ?? "GET", path: url.path,
+        let reply = coordinator.answer(.init(method: request.httpMethod ?? "GET", path: url.path, query: url.query,
                                              headers: request.allHTTPHeaderFields ?? [:], body: Self.body(of: request)))
         reply.arrival?()
         guard let gate = reply.gate else { return deliver(reply, for: url) }

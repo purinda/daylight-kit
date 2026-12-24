@@ -112,6 +112,24 @@ public final class DirectoryClient: Sendable {
         return try await retries.run { try await queue(request, for: host) }
     }
 
+    /// Waits for one short poll, leaving room in the transport timeout for
+    /// the round trip. A 204 means the caller can poll again until its own
+    /// deadline. The bytes are untrusted until the paired peer verifies them.
+    package func connectionAnswer(to id: UUID, from host: UUID) async throws -> Data? {
+        guard AccountHost.valid(id: host) else { throw AccountError.invalidHost }
+        guard AccountHost.valid(id: id) else { throw AccountError.invalidRequest }
+        let url = requestsURL(for: host).appending(path: id.uuidString.lowercased())
+            .appending(path: "answer").appending(queryItems: [URLQueryItem(name: "wait", value: "3")])
+        return try await retries.run {
+            let reply = try await transport.send(URLRequest(url: url), token: token, accepting: [200, 204],
+                                                 onUnauthorized: onUnauthorized)
+            if reply.status == 204 { return nil }
+            guard let response = try? JSONDecoder().decode(Answer.self, from: reply.body),
+                  Self.connectionPayloadSizes.contains(response.answer.count) else { throw AccountError.invalidResponse }
+            return response.answer
+        }
+    }
+
     /// Withdraws a request this device sent. A host that already collected it
     /// keeps its copy: withdrawing only stops further delivery. Unknown and
     /// expired ids succeed without effect.
@@ -141,6 +159,8 @@ public final class DirectoryClient: Sendable {
     }
 
     private struct Directory: Decodable { let hosts: [AccountHost] }
+
+    private struct Answer: Decodable { let answer: Data }
 
     private struct Receipt: Decodable {
         let id: String
