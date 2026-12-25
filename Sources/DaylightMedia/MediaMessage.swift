@@ -45,6 +45,9 @@ enum MediaMessage: Equatable {
     ///     2     1 to begin, 0 to stop
     case pointerPlaces(wanted: Bool)
 
+    /// Before play only. A host that accepts replies with DesktopCursor.
+    case localCursor
+
     static let version: UInt8 = 1
 
     var bytes: Data {
@@ -69,6 +72,8 @@ enum MediaMessage: Equatable {
             writer.appendBigEndian(report.rebuiltPackets)
             writer.appendBigEndian(report.concealedSound)
             return writer.data
+        case .localCursor:
+            return Data([Self.version, 6])
         case .pointerPlaces(let wanted):
             return Data([Self.version, 4, wanted ? 1 : 0])
         }

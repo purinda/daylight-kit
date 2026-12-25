@@ -97,6 +97,9 @@ public final class DirectSession: Sendable {
 /// sound. The session reads neither. It calls these on the link's queue, one
 /// at a time, so none may wait.
 package protocol SessionMedia: AnyObject, Sendable {
+    /// Optional request to omit the cursor from capture. The choice must
+    /// be sent on this same ordered stream immediately before play.
+    var cursorRequest: Data? { get }
     /// Begins asking for datagrams, before the Mac is told to send any.
     func start()
     /// Takes a media message from the Mac, 1 to 1024 bytes.
@@ -252,6 +255,9 @@ private final class SessionCore: @unchecked Sendable {
         self.media = media
         self.ended = ended
         media.start()
+        if inputAllowed, let request = media.cursorRequest, (1...ControlFrame.longestMedia).contains(request.count) {
+            channel.send(.media(request))
+        }
         channel.send(.play)
         takesInput.withLock { $0 = inputAllowed }
     }

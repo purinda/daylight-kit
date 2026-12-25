@@ -85,7 +85,12 @@ struct DirectSessionTests {
         let received: AsyncStream<Data>
         private let receiving: AsyncStream<Data>.Continuation
 
-        init() { (received, receiving) = AsyncStream.makeStream() }
+        let cursorRequest: Data?
+
+        init(cursorRequest: Data? = nil) {
+            self.cursorRequest = cursorRequest
+            (received, receiving) = AsyncStream.makeStream()
+        }
 
         func start() { calls.append(.start) }
         func receive(_ message: Data) {
@@ -242,6 +247,22 @@ struct DirectSessionTests {
             #expect(await desk.peer.next()?.kind == 0x7F)
             #expect(media.calls == [.start, .receive(long), .receive(Data([2, 3])), .stop])
             #expect(other.calls.isEmpty)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func sendsCursorOptInImmediatelyBeforePlayOnlyWithInputPermission() async throws {
+        for allowed in [false, true] {
+            try await withLink { desk in
+                var reply = Self.reply
+                if !allowed { reply[2] = 2 }
+                let session = try await launch(desk) { $0.send(0x02, reply) }
+                let request = Data([1, 6])
+                try await session.play(SyntheticMedia(cursorRequest: request)) { _ in }
+                if allowed { #expect(await desk.peer.next() == Message(kind: 0x20, payload: request)) }
+                #expect(await desk.peer.next() == Message(kind: 0x04, payload: Data([0])))
+                session.stop()
+                #expect(await desk.peer.next()?.kind == 0x7F)
+            }
         }
     }
 

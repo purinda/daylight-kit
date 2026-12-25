@@ -38,17 +38,27 @@ public final class DesktopMedia: Sendable {
     /// queue: don't wait there for another queue.
     public static func play(_ session: DirectSession,
                             ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) -> DesktopMedia {
-        try await play(session, decoder: nil, output: EngineSoundOutput(), timing: MediaReceiver.Timing(), ended: ended)
+        try await play(session, localCursor: false, ended: ended)
+    }
+
+    /// As ``play(_:ended:)``, optionally drawing the cursor on this device.
+    /// When requested, install ``followCursor(_:)`` before showing the first
+    /// picture. Draw a cursor only after a report arrives. Older hosts and
+    /// view-only sessions continue to include it in their pictures.
+    public static func play(_ session: DirectSession, localCursor: Bool,
+                            ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) -> DesktopMedia {
+        try await play(session, decoder: nil, output: EngineSoundOutput(), timing: MediaReceiver.Timing(),
+                       localCursor: localCursor && session.reply.inputAllowed, ended: ended)
     }
 
     static func play(_ session: some PlayableSession, decoder: (any PictureDecoder)?, output: any SoundOutput,
-                     timing: MediaReceiver.Timing,
+                     timing: MediaReceiver.Timing, localCursor: Bool = false,
                      ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) -> DesktopMedia {
         let pictures = Pictures()
         let beginning = Beginning(ended)
         let sound = session.hasSound ? MacSound(output: output, now: timing.now) : nil
         let receiver = MediaReceiver(codec: session.codec, over: session.transport, decoder: decoder, sound: sound,
-                                     timing: timing) { picture in
+                                     timing: timing, localCursor: localCursor) { picture in
             pictures.take(picture)
             beginning.pictureCame()
         }
@@ -78,6 +88,14 @@ public final class DesktopMedia: Sendable {
         pictures.show(show)
     }
 
+    /// Gives the newest cursor immediately on the caller's thread, then
+    /// each update on the connection queue. Nil detaches the listener, but
+    /// never switches capture mode mid-session. The latest report remains
+    /// available to the next listener until the session ends.
+    public func followCursor(_ take: (@Sendable (DesktopCursor) -> Void)?) {
+        receiver.followCursor(take)
+    }
+
     /// Asks the Mac to say where its pointer is, and gives `take` each place
     /// it says: the first at once, and another whenever the pointer has
     /// moved, up to 60 a second. It takes the place of the `take` given
@@ -87,6 +105,7 @@ public final class DesktopMedia: Sendable {
     /// A Mac whose Daylight doesn't know how never answers, so `take` isn't
     /// called. Nor is it once the desktop has ended.
     ///
+    /// A cached local cursor is replayed on the caller's thread. Otherwise
     /// `take` is called on the connection's queue, one place at a time and in
     /// order: don't wait there for another thread. Only the newest place is
     /// where the pointer is, so let it replace one that hasn't been used.

@@ -48,23 +48,51 @@ final class PointerFollowing: @unchecked Sendable {
     private let turn = NSRecursiveLock()
     private var take: (@Sendable (PointerPlace) -> Void)?
 
+    private var latest: DesktopCursor?
+    private var cursorListener: (@Sendable (DesktopCursor) -> Void)?
+    private var stopped = false
+
+    func followCursor(_ listener: (@Sendable (DesktopCursor) -> Void)?) {
+        turn.withLock {
+            guard !stopped else { return }
+            cursorListener = listener
+            if let latest { listener?(latest) }
+        }
+    }
+
+    func came(_ cursor: DesktopCursor) {
+        turn.withLock {
+            guard !stopped else { return }
+            let moved = latest?.place != cursor.place
+            latest = cursor
+            if moved { take?(cursor.place) }
+            cursorListener?(cursor)
+        }
+    }
+
     /// Gives `take` the places from now on, in place of whoever heard them
     /// before, and has `link` tell the Mac to begin or, for nil, to stop. The
     /// Mac hears it in the order that this is called.
     func follow(_ take: (@Sendable (PointerPlace) -> Void)?, asking link: any MediaTransport) {
         turn.withLock {
-            guard take != nil || self.take != nil else { return }
+            guard !stopped, take != nil || self.take != nil else { return }
             self.take = take
-            link.send(MediaMessage.pointerPlaces(wanted: take != nil).bytes)
+            if let latest { take?(latest.place) }
+            else { link.send(MediaMessage.pointerPlaces(wanted: take != nil).bytes) }
         }
     }
 
     func came(_ place: PointerPlace) {
-        turn.withLock { take?(place) }
+        turn.withLock { if latest == nil { take?(place) } }
     }
 
     /// The desktop has ended.
     func stop() {
-        turn.withLock { take = nil }
+        turn.withLock {
+            stopped = true
+            take = nil
+            latest = nil
+            cursorListener = nil
+        }
     }
 }

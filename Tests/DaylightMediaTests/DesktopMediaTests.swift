@@ -56,11 +56,11 @@ import Testing
         }
 
         /// Plays the desktop in a task of its own.
-        func play() -> Play {
+        func play(localCursor: Bool = false) -> Play {
             Task { [session, decoder, clock, heard] in
                 do throws(LaunchError) {
                     return .success(try await DesktopMedia.play(session, decoder: decoder, output: SyntheticSoundOutput(),
-                                                            timing: clock.timing) {
+                                                            timing: clock.timing, localCursor: localCursor) {
                         heard.ended($0)
                     })
                 } catch {
@@ -279,6 +279,80 @@ import Testing
         let play = playing.play()
         playing.sendPicture()
         return (playing, try await Self.outcome(of: play).get())
+    }
+
+    private static let cursor = Data([1, 7, 3, 0, 0, 255, 255, 2, 0x12, 0x34, 0x56, 0x78, 7, 128, 4, 56])
+
+    @Test func cursorRecordsIncludeTheDisplaySizeAndAllProcessedInputs() throws {
+        let record = Self.cursor
+        #expect(MediaMessage.localCursor.bytes == Data([1, 6]))
+        #expect(DesktopCursor(record) == DesktopCursor(place: .shown(x: 0, y: 1), shape: .pointingHand,
+                                                      visible: true, acknowledgedInputs: 0x12345678,
+                                                      displayWidth: 1920, displayHeight: 1080))
+        for n in 0..<record.count { #expect(DesktopCursor(record.prefix(n)) == nil) }
+        for (index, value) in [(0, 2), (1, 5), (2, 2), (2, 4)] {
+            var bad = record
+            bad[index] = UInt8(value)
+            #expect(DesktopCursor(bad) == nil)
+        }
+        for start in [12, 14] {
+            var bad = record
+            bad.replaceSubrange(start..<(start + 2), with: [0, 0])
+            #expect(DesktopCursor(bad) == nil)
+        }
+        var future = record
+        future[7] = 255
+        future[2] = 1
+        let hidden = try #require(DesktopCursor(future + Data([0])))
+        #expect(hidden.shape == .arrow && !hidden.visible && hidden.place == .shown(x: 0, y: 1))
+        future[2] = 0
+        let elsewhere = try #require(DesktopCursor(future))
+        #expect(elsewhere.place == .elsewhere && !elsewhere.visible)
+    }
+
+    @Test func cursorOptInCachesReportsAndAlsoDrivesZoomFollowing() async throws {
+        var playing = Playing()
+        let task = playing.play(localCursor: true)
+        await playing.begun()
+        #expect(playing.session.cursorRequest == Data([1, 6]))
+        playing.session.say(Self.cursor)
+        playing.sendPicture()
+        let media = try await Self.outcome(of: task).get()
+        let cursors = OSAllocatedUnfairLock(initialState: [DesktopCursor]())
+        let places = Places()
+        media.followCursor { cursor in cursors.withLock { $0.append(cursor) } }
+        media.followPointer { places.take($0) }
+        #expect(cursors.withLock { $0.count } == 1)
+        var changed = Self.cursor
+        changed[7] = 3
+        playing.session.say(changed)
+        #expect(cursors.withLock { $0.map(\.shape) } == [.pointingHand, .crosshair])
+        #expect(places.all == [.shown(x: 0, y: 1)])
+        media.followCursor(nil)
+        changed[2] = 0
+        playing.session.say(changed)
+        #expect(places.all.last == .elsewhere)
+        #expect(cursors.withLock { $0.count } == 2)
+        #expect(playing.session.link.sent == [])
+        playing.session.end(.timedOut)
+        media.followCursor { _ in Issue.record("Cursor replayed after stop") }
+    }
+
+    @Test func oldHostsAndUnrequestedReportsNeverCreateAnOverlay() async throws {
+        for requested in [false, true] {
+            var playing = Playing()
+            let task = playing.play(localCursor: requested)
+            playing.sendPicture()
+            let media = try await Self.outcome(of: task).get()
+            #expect((playing.session.cursorRequest != nil) == requested)
+            media.followCursor { _ in Issue.record("Unexpected cursor") }
+            if !requested { playing.session.say(Self.cursor) }
+            let places = Places()
+            media.followPointer { places.take($0) }
+            playing.session.say(Self.place(0, 0))
+            #expect(places.all == [.shown(x: 0, y: 0)])
+            #expect(playing.session.link.sent == [Self.begin])
+        }
     }
 
     @Test func asksWhereThePointerIsOnlyForWhoeverWantsToKnow() async throws {

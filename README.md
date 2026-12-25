@@ -125,6 +125,33 @@ An app asks with `DesktopMedia.followPointer(_:)` and is given each place on
 the connection's queue. Only the newest matters, so an app that is busy
 should let it replace one it hasn't used. Give nil to have the Mac stop.
 
+### Drawing the cursor on the receiving device
+
+By default the cursor remains part of the picture. A client that can draw
+its own cursor calls `DesktopMedia.play(session, localCursor: true, ended:)`
+and installs `followCursor` before showing the desktop. When input is allowed,
+the client sends the optional media message `01 06` immediately before play.
+Only a Mac that accepts this request captures without the cursor and sends
+the following record on the same ordered control stream.
+
+| Offset | Field |
+|---|---|
+| 0–1 | Version and kind, `01 07` |
+| 2 | `00` off display, `01` on display but hidden, `03` visible |
+| 3–6 | Two 16-bit coordinates of the hot spot, as in the place above |
+| 7 | `CursorShape` raw value. Unknown values use the arrow |
+| 8–11 | Number of input messages processed since play, wrapping at 2³² |
+| 12–15 | Display width and height in Mac points, 16 bits each |
+
+All integers are big-endian. Each successful `session.send(input)` adds
+`input.count` to the device's counter, including keys and buttons. A client
+can apply the movement still pending to the host position. The first record
+confirms cursor-free video. Until it arrives the client draws no overlay,
+so an older Mac that ignores the request continues to work. The capture
+mode is fixed until disconnect. `followCursor(nil)` only detaches a listener.
+The latest record is replayed to new listeners and also supplies positions
+for `followPointer` without a second subscription.
+
 ## Provenance
 
 Record every file adapted from elsewhere here, for the licence review.

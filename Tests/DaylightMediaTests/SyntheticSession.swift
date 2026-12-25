@@ -44,6 +44,7 @@ final class SyntheticSession: PlayableSession {
         (playing, played) = AsyncStream.makeStream()
     }
 
+    var cursorRequest: Data? { state.withLockUnchecked { $0.media?.cursorRequest } }
     var transport: any MediaTransport { Link(session: self) }
 
     func play(_ media: any SessionMedia, ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) {

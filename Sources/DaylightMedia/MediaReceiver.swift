@@ -56,6 +56,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     private let recovery: VideoRecovery
     private let life: OSAllocatedUnfairLock<Life>
     private let pointer = PointerFollowing()
+    let cursorRequest: Data?
     // The rest belongs to `queue`.
     private var pictures: PictureStream
     private var unreadable = 0
@@ -68,13 +69,14 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     /// test gives another. `sound` is given the Mac's sound, if any comes,
     /// and ends with the desktop.
     init(codec: VideoCodec, over link: any MediaTransport, decoder: (any PictureDecoder)? = nil, sound: MacSound? = nil,
-         timing: Timing = Timing(), show: @escaping @Sendable (DecodedPicture) -> Void) {
+         timing: Timing = Timing(), localCursor: Bool = false, show: @escaping @Sendable (DecodedPicture) -> Void) {
         let queue = DispatchQueue(label: "app.daylight.kit.media", qos: .userInteractive)
         let life = OSAllocatedUnfairLock(uncheckedState: Life())
         let now = timing.now
         let recovery = VideoRecovery(timing: timing.video, at: now()) { [link] in link.send($0.bytes) }
         pictures = PictureStream(codec: codec)
         path = PathMeasure(at: now())
+        self.cursorRequest = localCursor ? MediaMessage.localCursor.bytes : nil
         self.link = link
         self.sound = sound
         self.timing = timing
@@ -111,7 +113,15 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     /// Passes over anything but where the pointer is: what the Mac says of
     /// its bitrate, and what a later version might say.
     func receive(_ message: Data) {
-        if let place = PointerPlace(message) { pointer.came(place) }
+        if cursorRequest != nil, let cursor = DesktopCursor(message) {
+            pointer.came(cursor)
+        } else if let place = PointerPlace(message) {
+            pointer.came(place)
+        }
+    }
+
+    func followCursor(_ take: (@Sendable (DesktopCursor) -> Void)?) {
+        pointer.followCursor(take)
     }
 
     /// As ``DesktopMedia/followPointer(_:)``.
