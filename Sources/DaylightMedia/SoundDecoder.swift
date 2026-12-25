@@ -72,11 +72,6 @@ final class SoundDecoder {
         return true
     }
 
-    /// Forgets the sound so far, so that what comes next begins afresh.
-    func reset() {
-        AudioConverterReset(converter)
-    }
-
     /// The one packet that the system's decoder may take next.
     private final class Input {
         private let bytes = UnsafeMutableRawBufferPointer.allocate(byteCount: SoundDecoder.longestPacket, alignment: 16)

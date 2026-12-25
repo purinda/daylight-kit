@@ -17,6 +17,12 @@ public final class MacSound: @unchecked Sendable {
 
     private let output: any SoundOutput
     private let now: @Sendable () -> ContinuousClock.Instant
+    private let makeDecoder: @Sendable () -> SoundDecoder?
+    /// How long to stay silent once the output has changed. The system tells
+    /// the app and the kit of that in no set order, and an app that pauses
+    /// when headphones are unplugged must get to stop this first, or it would
+    /// be heard aloud.
+    private let pause: DispatchTimeInterval
     /// How long to wait before trying again an output that didn't come back.
     private let retry: DispatchTimeInterval
     /// Sound has a queue of its own, so that nothing else waits for it.
@@ -26,17 +32,21 @@ public final class MacSound: @unchecked Sendable {
     private let waiting = OSAllocatedUnfairLock(initialState: 0)
     // The rest belongs to `queue`.
     private var sounds = SoundQueue()
+    // Both are set only while it plays.
     private var decoder: SoundDecoder?
-    /// Set only while it plays.
     private var looks: (any DispatchSourceTimer)?
     private var nextTry: DispatchWorkItem?
     /// The app wants it to play, whether or not the output can.
     private var isWanted = false
     private var hasEnded = false
 
-    init(output: any SoundOutput = EngineSoundOutput(), retry: DispatchTimeInterval = .seconds(1),
+    init(output: any SoundOutput = EngineSoundOutput(),
+         decoder: @escaping @Sendable () -> SoundDecoder? = { SoundDecoder() },
+         pause: DispatchTimeInterval = .milliseconds(100), retry: DispatchTimeInterval = .seconds(1),
          now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
         self.output = output
+        makeDecoder = decoder
+        self.pause = pause
         self.retry = retry
         self.now = now
     }
@@ -106,15 +116,16 @@ public final class MacSound: @unchecked Sendable {
 
     private func begin() {
         halt()
-        guard let decoder = decoder ?? SoundDecoder() else { return }
-        self.decoder = decoder
-        decoder.reset()
+        // The system's decoder is no use once its audio services have been
+        // restarted, so each start has a new one.
+        guard let decoder = makeDecoder() else { return }
         sounds = SoundQueue()
         ring.clear()
         guard output.start(ring, changed: { [weak self] in
             guard let self else { return }
-            queue.async { [self] in beginAgain() }
+            queue.async { [self] in outputChanged() }
         }) else { return }
+        self.decoder = decoder
         let looks = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
         looks.schedule(deadline: .now() + Self.look, repeating: Self.look, leeway: .microseconds(500))
         looks.setEventHandler { [weak self] in self?.play() }
@@ -122,15 +133,23 @@ public final class MacSound: @unchecked Sendable {
         self.looks = looks
     }
 
-    /// Goes on after the output changed. Until there is one that works, it
-    /// keeps trying, since nothing says when that is.
-    private func beginAgain() {
+    /// Goes on with the new output, unless the app stops it meanwhile.
+    private func outputChanged() {
         guard isWanted else { return }
-        begin()
-        guard looks == nil else { return }
-        let next = DispatchWorkItem { [weak self] in self?.beginAgain() }
+        halt()
+        beginAgain(after: pause)
+    }
+
+    /// Until there is an output that works, it keeps trying, since nothing
+    /// says when that is.
+    private func beginAgain(after wait: DispatchTimeInterval) {
+        let next = DispatchWorkItem { [weak self] in
+            guard let self, isWanted else { return }
+            begin()
+            if looks == nil { beginAgain(after: retry) }
+        }
         nextTry = next
-        queue.asyncAfter(deadline: .now() + retry, execute: next)
+        queue.asyncAfter(deadline: .now() + wait, execute: next)
     }
 
     private func halt() {
@@ -139,10 +158,11 @@ public final class MacSound: @unchecked Sendable {
         looks?.cancel()
         looks = nil
         output.stop()
+        decoder = nil
     }
 
     private func play() {
-        guard let decoder, looks != nil else { return }
+        guard let decoder else { return }
         let before = sounds.concealed
         let (buffered, reads) = ring.state
         for step in sounds.next(buffered: buffered, reads: reads, at: now()) {

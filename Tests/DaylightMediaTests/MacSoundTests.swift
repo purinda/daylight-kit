@@ -1,5 +1,6 @@
 import AVFAudio
 import Foundation
+import os
 import Testing
 @testable import DaylightMedia
 
@@ -20,8 +21,9 @@ import Testing
 
     /// Plays the packets in `range` as they would come, without those in
     /// `lost`, and gives what was heard.
-    private func hear(_ range: Range<Int>, without lost: Set<Int> = []) -> [Float] {
-        range.flatMap { index in
+    private func hear(_ range: Range<Int>, without lost: Set<Int> = [], from other: MacSound? = nil) -> [Float] {
+        let sound = other ?? sound
+        return range.flatMap { index in
             clock.advance(by: .milliseconds(5))
             if !lost.contains(index) { sound.receive(packets[index]) }
             sound.settle()
@@ -66,31 +68,56 @@ import Testing
         #expect(output.starts == 2 && sound.concealed == 0)
     }
 
-    @Test func goesOnWithAnotherOutput() {
+    @Test func goesOnWithAnotherOutput() async throws {
+        let sound = MacSound(output: output, pause: .milliseconds(1), now: clock.timing.now)
         #expect(sound.start())
-        _ = hear(0..<60)
+        _ = hear(0..<60, from: sound)
+        output.change()
+        while output.starts < 2 { try await Task.sleep(for: .milliseconds(1)) }
+        expectTones(in: hear(60..<140, from: sound).suffix(24_000))
+        #expect(output.starts == 2 && sound.concealed == 0)
+    }
+
+    /// As when headphones are unplugged: nothing may come out of the speaker
+    /// before the app has had the time to stop it.
+    @Test func staysSilentWhileTheAppCanStopIt() {
+        let sound = MacSound(output: output, pause: .seconds(600), now: clock.timing.now)
+        #expect(sound.start())
+        _ = hear(0..<60, from: sound)
         output.change()
         sound.settle()
-        #expect(output.starts == 2)
-        expectTones(in: hear(60..<140).suffix(24_000))
-        // One that doesn't work leaves it silent until there is another.
-        output.breakDown()
-        output.change()
-        sound.settle()
-        #expect(!output.isPlaying && hear(140..<150).allSatisfy { $0 == 0 })
-        output.breakDown(false)
-        output.change()
-        sound.settle()
-        #expect(output.isPlaying)
+        #expect(!output.isPlaying && output.starts == 1)
+        #expect(hear(60..<80, from: sound).allSatisfy { $0 == 0 })
         sound.stop()
         output.change()
         sound.settle()
-        #expect(!output.isPlaying)
+        #expect(!output.isPlaying && output.starts == 1)
+        // The app doesn't have to wait.
+        #expect(sound.start() && output.starts == 2)
+        expectTones(in: hear(80..<160, from: sound).suffix(24_000))
+    }
+
+    /// An old one doesn't work once the system has restarted its audio
+    /// services, and the app then starts this again.
+    @Test func hasANewDecoderForEachStart() async throws {
+        let made = OSAllocatedUnfairLock(initialState: 0)
+        let sound = MacSound(output: output, decoder: {
+            made.withLock { $0 += 1 }
+            return SoundDecoder()
+        }, pause: .milliseconds(1), now: clock.timing.now)
+        #expect(sound.start() && sound.start())
+        #expect(made.withLock { $0 } == 2)
+        output.change()
+        while output.starts < 3 { try await Task.sleep(for: .milliseconds(1)) }
+        sound.settle()
+        #expect(made.withLock { $0 } == 3)
+        // Without one there is nothing to play.
+        #expect(!MacSound(output: output, decoder: { nil }).start())
     }
 
     /// Nothing says when an output that failed would work again.
     @Test func triesAgainUntilTheOutputWorks() async throws {
-        let sound = MacSound(output: output, retry: .milliseconds(5), now: clock.timing.now)
+        let sound = MacSound(output: output, pause: .milliseconds(1), retry: .milliseconds(5), now: clock.timing.now)
         #expect(sound.start())
         output.breakDown()
         output.change()

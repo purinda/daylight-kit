@@ -125,13 +125,4 @@ import Testing
         let decoded = Self.decode(packets[20...].map { $0 }, with: decoder)
         Self.expectTones(in: Array(decoded[50..<50 + Self.steady].joined()))
     }
-
-    @Test func beginsAfreshOnceReset() throws {
-        let packets = try #require(SyntheticSound.packets(30))
-        let decoder = try #require(SoundDecoder())
-        let first = Self.decode(packets, with: decoder)
-        decoder.reset()
-        // The first packet of all is short, and is whole after a reset.
-        #expect(Self.decode(packets, with: decoder).dropFirst() == first.dropFirst())
-    }
 }
