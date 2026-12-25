@@ -4,12 +4,16 @@ Client code shared by Daylight for iPhone and iPad and, after a separate
 agreed change, the Daylight Mac app: identity, pairing, the account
 directory, the direct connection, media, input and sharing. No UI.
 
-Only Nerdstorm's own code and permissively licensed libraries belong here.
-Nothing from moonlight-common-c, Sunshine or other GPL code, so the iOS app
-can ship on the App Store. Where behaviour must match the Mac app or host,
-the kit is written against the Daylight implementation and tested with
-known-answer vectors computed independently. The licence is Nerdstorm's
-decision before the first release.
+## Licence
+
+DaylightKit is available under the [GNU General Public License, version 3](LICENSE),
+with the App Store Distribution Exception included in Daylight for iOS.
+The [nanors implementation](Sources/CNanors/LICENSE) retains its MIT licence.
+The provenance table below identifies the origins of the other components.
+
+The [iPhone and iPad app](https://github.com/purinda/daylight-ios) uses this kit
+for connections to Daylight hosts. Its Sunshine client lives separately in
+the app's GameStream package.
 
 ## Modules
 
