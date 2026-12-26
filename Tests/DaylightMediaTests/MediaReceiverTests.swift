@@ -205,7 +205,13 @@ import Testing
         _ = Self.picture(2, &video)
         r.link.give((3...5).flatMap { Self.picture($0, &video).datagrams })
         #expect(await r.link.nextMessages(1) == [Self.request(5)])
-        r.clock.advance(by: .milliseconds(300))
+        // The first packet of picture five triggered the request. Drain
+        // its remaining packets before advancing to the retry deadline.
+        await r.link.drained()
+        r.clock.advance(by: .milliseconds(250))
+        #expect(await r.link.nextMessages(1) == [Self.request(5)])
+        // A retry must not restart the clock for the recovery report.
+        r.clock.advance(by: .milliseconds(50))
         r.link.give(Self.picture(6, &video, isKeyframe: true).datagrams)
         await r.log.wait(for: .shown(6))
         #expect(await r.link.nextMessages(1) == [Data([1, 9, 1, 44])])
