@@ -31,7 +31,7 @@ public final class DirectSession: Sendable {
         sharing = request.sharing.agreed(withHost: reply.sharing)
     }
 
-    deinit { core.stop() }
+    deinit { core.stop(origin: .clientRelease) }
 
     /// Asks the Mac at the other end of `link` for the desktop that `request`
     /// describes. Returns once the Mac has committed to it. The Mac shows
@@ -170,6 +170,7 @@ private final class SessionCore: @unchecked Sendable {
     private let channel: ControlChannel
     private var phase = Phase.new
     #if DAYLIGHT_SESSION_DIAGNOSTICS
+    private let attemptID = SessionLog.attemptID
     private var playbackStarted: ContinuousClock.Instant?
     #endif
     private var launching: (request: LaunchRequest, continuation: CheckedContinuation<Launched, Never>)?
@@ -226,10 +227,10 @@ private final class SessionCore: @unchecked Sendable {
         queue.async { self.channel.send(.media(message)) }
     }
 
-    func stop() {
+    func stop(origin: SessionEndOrigin = .clientStop) {
         queue.async {
             self.ended = nil
-            self.end(.disconnected, telling: true)
+            self.end(.disconnected, telling: true, origin: origin)
         }
     }
 
@@ -312,11 +313,13 @@ private final class SessionCore: @unchecked Sendable {
         #if DAYLIGHT_SESSION_DIAGNOSTICS
         if let playbackStarted {
             let now = ContinuousClock.now
+            let endedAt = Date()
             SessionLog.record(SessionDiagnosticEvent(
-                endedAt: Date(), durationMs: milliseconds(playbackStarted.duration(to: now)),
+                endedAt: endedAt, durationMs: milliseconds(playbackStarted.duration(to: now)),
                 reason: String(describing: reason), origin: origin,
                 controlSilenceMs: milliseconds(channel.silence), controlError: channel.readError,
-                media: (media as? any DiagnosedMedia)?.diagnostics.summary(at: now)
+                media: (media as? any DiagnosedMedia)?.diagnostics.summary(at: now),
+                attemptID: attemptID, endedAtMs: Int64(endedAt.timeIntervalSince1970 * 1000)
             ))
         }
         #endif

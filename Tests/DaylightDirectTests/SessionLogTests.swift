@@ -29,6 +29,26 @@ struct SessionLogTests {
         }
     }
 
+    @Test func keepsNewestEventEvenIfHistoryHitsTheByteLimit() throws {
+        try withFile { file in
+            let older = String(repeating: "a", count: 40_000)
+            let newer = String(repeating: "b", count: 30_000)
+            try SessionLog.append(older, to: file, limit: 192)
+            try SessionLog.append(newer, to: file, limit: 192)
+            let events = try JSONDecoder().decode([String].self, from: Data(contentsOf: file))
+            #expect(events == [newer])
+        }
+    }
+
+    @Test func readsEntriesWrittenBeforeAttemptIDs() throws {
+        let data = Data(#"[{"endedAt":"2026-12-26T04:14:42Z","durationMs":119595,"reason":"disconnected","origin":"clientStop","controlSilenceMs":1322}]"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let entries = try decoder.decode([SessionDiagnosticEvent].self, from: data)
+        #expect(entries.first?.origin == .clientStop)
+        #expect(entries.first?.attemptID == nil)
+    }
+
     @Test func unavailableCacheDirectoryIsHarmless() throws {
         try SessionLog.append(1, to: nil)
     }

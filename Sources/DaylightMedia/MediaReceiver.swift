@@ -240,6 +240,11 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
                                     skippedPictures: UInt32(truncatingIfNeeded: pictures.skippedPictures),
                                     rebuiltPackets: UInt32(truncatingIfNeeded: pictures.rebuiltPackets),
                                     concealedSound: sound?.concealed ?? 0)
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        diagnostics.report(newest: report.path.newest, datagrams: report.path.datagrams, queueMs: report.path.queue,
+                           skipped: report.skippedPictures, refused: counts.refused, discarded: counts.discarded,
+                           overflows: counts.overflows, at: now)
+        #endif
         link.send(MediaMessage.report(report).bytes)
     }
 }

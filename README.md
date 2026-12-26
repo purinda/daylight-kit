@@ -290,8 +290,24 @@ For a local test build only, pass
 After a direct session ends, read
 `Library/Caches/Daylight-session-diagnostics.json` in the app data container
 with Xcode or `xcrun devicectl device copy from`. The phone keeps the last
-16 endings locally. iOS may purge this file. No log is sent to the host
-or coordinator. Ordinary builds neither write nor upload these entries.
+16 endings locally. An instrumented client can also write up to 192
+application events to `Daylight-connection-events.json` in the same
+directory. Both files are limited to 64 KiB each, evict the oldest records
+first and may be purged by iOS. Ordinary builds omit the recorder. No log
+is sent to the host or coordinator.
+
+Use `attemptID` to join the two files. This is a fresh random ID that the
+app scopes to one dial through `SessionLog.$attemptID.withValue`. A launch
+can fail before any media starts, and an alert can be presented after
+an ending is recorded. Older clients have no attempt ID. An explicit
+`clientStop` and a release of the direct session (`clientRelease`) are
+separate outcomes. Only the app log can say why a stop was requested.
+
+`media.recent` contains the latest six seconds of receiver reports in
+half-second intervals, oldest first. `ageMs` is the age of the last
+sample in each interval at teardown. Counts are cumulative. Compare
+adjacent samples for changes in packet reception and decoder progress.
+Peak queue delay and keyframe waits cover the whole interval.
 
 Match the UTC end time to the host log. `origin` identifies the event
 that ended playback and `reason` is the session result. For example, the
