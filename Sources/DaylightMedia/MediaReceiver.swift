@@ -68,7 +68,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     private var passedAny = false
     private var path: PathMeasure
     #if DAYLIGHT_SESSION_DIAGNOSTICS
-    let diagnostics = MediaDiagnostics()
+    let diagnostics: MediaDiagnostics
     private var lastVideo: ContinuousClock.Instant?
     #endif
 
@@ -85,8 +85,18 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         self.displays = displays
         let measured = RecoveryTiming()
         recoveryTiming = measured
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        let diagnostics = MediaDiagnostics(traceKeyframes: ProcessInfo.processInfo.environment["DAYLIGHT_BENCHMARK"] == "1")
+        self.diagnostics = diagnostics
+        #endif
         let recovery = VideoRecovery(timing: timing.video, at: now()) { [link] request in
-            if case .keyframeRequest(let newest) = request { measured.requested(newest, at: now()) }
+            if case .keyframeRequest(let newest) = request {
+                let time = now()
+                measured.requested(newest, at: time)
+                #if DAYLIGHT_SESSION_DIAGNOSTICS
+                diagnostics.record(.request, picture: newest, at: time)
+                #endif
+            }
             link.send(request.bytes)
         }
         pictures = PictureStream(codec: codec)
@@ -109,6 +119,9 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
                 recovery.decodingHalted(at: number, now: now())
             }
         }
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        if diagnostics.traceKeyframes { decoding.traceKeyframes(in: diagnostics) }
+        #endif
     }
 
     /// Only the first call does anything, and none does once stopped.
@@ -230,7 +243,8 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         let counts = decoding.counts
         let now = timing.now()
         #if DAYLIGHT_SESSION_DIAGNOSTICS
-        diagnostics.update(decoded: counts.decoded, awaitingKeyframe: counts.awaitsKeyframe, lastVideo: lastVideo, at: now)
+        diagnostics.update(decoded: counts.decoded, awaitingKeyframe: counts.awaitsKeyframe,
+                           assemblyNeedsKeyframe: pictures.needsKeyframe, lastVideo: lastVideo, at: now)
         #endif
         guard displays.check(at: now) else { return fail(.displayTimeout) }
         guard recovery.check(decoded: counts.decoded, awaitsKeyframe: counts.awaitsKeyframe, at: now) else {

@@ -1,4 +1,4 @@
-import DaylightDirect
+@testable import DaylightDirect
 import Foundation
 import Testing
 @testable import DaylightMedia
@@ -39,6 +39,27 @@ import Testing
         EncodedPicture(bytes: Data([UInt8(truncatingIfNeeded: number)]), number: number, isKeyframe: isKeyframe,
                        ticks: number &* 1500)
     }
+
+    #if DAYLIGHT_SESSION_DIAGNOSTICS
+    @Test func tracesOnlyWholeKeyframesAndTheirFatesAcrossOverflow() async throws {
+        let decoding = Decoding(refuses: [13])
+        let media = MediaDiagnostics(traceKeyframes: true)
+        decoding.queue.traceKeyframes(in: media)
+        await decoding.fillDecoder()
+        // Keyframe 4 is still waiting when 12 fills the queue past its limit.
+        decoding.take(4...12, keyframes: [4])
+        decoding.decoder.answer(count: 3)
+        await decoding.log.wait(for: .shown(3))
+        decoding.take(13...13, keyframes: [13])
+        await decoding.log.wait(for: .asked(13))
+        decoding.decoder.answer()
+        await decoding.log.wait(for: .halted(13))
+        await decoding.end()
+        let trace = try #require(media.summary(at: .now).keyframeTrace)
+        #expect(trace.map(\.kind) == [.assembled, .assembled, .discarded, .overflow, .decoded, .assembled, .refused])
+        #expect(trace.map(\.picture) == [1, 4, 4, 12, 1, 13, 13])
+    }
+    #endif
 
     @Test func showsPicturesInTheOrderTheyCome() async {
         let decoding = Decoding(holds: false)

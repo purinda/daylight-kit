@@ -4,6 +4,34 @@ import Foundation
 import Testing
 
 struct SessionDiagnosticsTests {
+    @Test func benchmarkTraceIsBoundedAndUsesRelativeTimes() throws {
+        let start = ContinuousClock.now
+        let media = MediaDiagnostics(traceKeyframes: true)
+        for index in 0...300 {
+            media.record(.request, picture: UInt32(index), at: start + .milliseconds(index))
+        }
+        media.update(decoded: 1, awaitingKeyframe: false, assemblyNeedsKeyframe: true, lastVideo: start, at: start)
+        let summary = media.summary(at: start + .milliseconds(333))
+        let events = try #require(summary.keyframeTrace)
+        #expect(events.count == 256)
+        #expect(events.first?.picture == 45)
+        #expect(events.last?.ageMs == 33)
+        #expect(summary.assemblyNeedsKeyframe == true)
+        #expect(!summary.awaitingKeyframe)
+        let bytes = try JSONEncoder().encode(summary)
+        #expect(bytes.count < 16 * 1024)
+        #expect(try JSONDecoder().decode(MediaDiagnostics.Summary.self, from: bytes) == summary)
+    }
+
+    @Test func tracingRequiresOptIn() {
+        let media = MediaDiagnostics()
+        media.record(.assembled, picture: 1)
+        media.update(decoded: 0, awaitingKeyframe: true, assemblyNeedsKeyframe: false, lastVideo: nil, at: .now)
+        let summary = media.summary(at: .now)
+        #expect(summary.assemblyNeedsKeyframe == nil)
+        #expect(summary.keyframeTrace == nil)
+    }
+
     @Test func retainsSixSecondsOfProgressAndShortSpikes() throws {
         let media = MediaDiagnostics()
         let start = ContinuousClock.now

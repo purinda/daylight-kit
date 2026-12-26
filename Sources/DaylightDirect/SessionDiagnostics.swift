@@ -16,7 +16,8 @@ package protocol DiagnosedMedia: Sendable {
 }
 
 /// Crosses from the receiver queue to the control queue at teardown. No
-/// sampling timer of its own and no lock on the packet or decoder hot path.
+/// sampling timer of its own. The optional benchmark trace records recovery
+/// events only, never individual video packets or ordinary decoded frames.
 package final class MediaDiagnostics: Sendable {
     private struct Sample {
         var decoded = 0
@@ -24,6 +25,8 @@ package final class MediaDiagnostics: Sendable {
         var lastVideo: ContinuousClock.Instant?
         var awaitingKeyframe = false
         var failure: MediaEndCause?
+        var assemblyNeedsKeyframe: Bool?
+        var keyframes: [(time: ContinuousClock.Instant, kind: KeyframeKind, picture: UInt32?)] = []
         var firstReport: ContinuousClock.Instant?
         var recent: [(bucket: Int, time: ContinuousClock.Instant, report: Report)] = []
     }
@@ -43,6 +46,19 @@ package final class MediaDiagnostics: Sendable {
         let awaitedKeyframe: Bool
     }
 
+    /// Request carries the newest picture reported to the host. Overflow
+    /// carries the picture that found the waiting queue full. Other events
+    /// carry the exact keyframe number shared with the host packetizer.
+    package enum KeyframeKind: Int, Codable, Sendable {
+        case request = 1, assembled = 2, decoded = 3, discarded = 4, refused = 5, overflow = 6
+    }
+
+    struct KeyframeEvent: Codable, Sendable, Equatable {
+        let ageMs: Int
+        let kind: KeyframeKind
+        let picture: UInt32?
+    }
+
     struct Summary: Codable, Sendable, Equatable {
         let decoded: Int
         let decodeAgeMs: Int?
@@ -50,21 +66,37 @@ package final class MediaDiagnostics: Sendable {
         let awaitingKeyframe: Bool
         let failure: MediaEndCause?
         let recent: [Report]?
+        let assemblyNeedsKeyframe: Bool?
+        let keyframeTrace: [KeyframeEvent]?
     }
 
     package var failure: MediaEndCause? { sample.withLock(\.failure) }
 
     private let sample = OSAllocatedUnfairLock(initialState: Sample())
 
-    package init() {}
+    package let traceKeyframes: Bool
 
-    package func update(decoded: Int, awaitingKeyframe: Bool, lastVideo: ContinuousClock.Instant?,
+    package init(traceKeyframes: Bool = false) {
+        self.traceKeyframes = traceKeyframes
+    }
+
+    package func record(_ kind: KeyframeKind, picture: UInt32?, at now: ContinuousClock.Instant = .now) {
+        guard traceKeyframes else { return }
+        sample.withLock {
+            if $0.keyframes.count == 256 { $0.keyframes.removeFirst() }
+            $0.keyframes.append((now, kind, picture))
+        }
+    }
+
+    package func update(decoded: Int, awaitingKeyframe: Bool, assemblyNeedsKeyframe: Bool? = nil,
+                        lastVideo: ContinuousClock.Instant?,
                         at now: ContinuousClock.Instant) {
         sample.withLock {
             if decoded != $0.decoded { $0.lastDecode = now }
             $0.decoded = decoded
             $0.lastVideo = lastVideo
             $0.awaitingKeyframe = awaitingKeyframe
+            if traceKeyframes { $0.assemblyNeedsKeyframe = assemblyNeedsKeyframe }
         }
     }
 
@@ -99,7 +131,12 @@ package final class MediaDiagnostics: Sendable {
                         var report = entry.report
                         report.ageMs = milliseconds(entry.time.duration(to: now))
                         return report
-                    })
+                    },
+                    assemblyNeedsKeyframe: state.assemblyNeedsKeyframe,
+                    keyframeTrace: traceKeyframes ? state.keyframes.map {
+                        KeyframeEvent(ageMs: milliseconds($0.time.duration(to: now)),
+                                      kind: $0.kind, picture: $0.picture)
+                    } : nil)
         }
     }
 }

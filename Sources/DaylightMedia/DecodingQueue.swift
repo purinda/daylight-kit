@@ -56,8 +56,15 @@ final class DecodingQueue: @unchecked Sendable {
         var shown: UInt32?
         var stopped = false
         var counts = Counts()
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        var trace: MediaDiagnostics?
+        #endif
 
         mutating func dropWaiting() {
+            #if DAYLIGHT_SESSION_DIAGNOSTICS
+            // A newly admitted keyframe always clears the old queue first.
+            if let first = waiting.first, first.isKeyframe { trace?.record(.discarded, picture: first.number) }
+            #endif
             counts.discarded += waiting.count
             waiting.removeAll()
         }
@@ -96,6 +103,12 @@ final class DecodingQueue: @unchecked Sendable {
         self.halted = halted
     }
 
+    #if DAYLIGHT_SESSION_DIAGNOSTICS
+    func traceKeyframes(in diagnostics: MediaDiagnostics) {
+        state.withLock { $0.trace = diagnostics }
+    }
+    #endif
+
     var counts: Counts { state.withLock(\.counts) }
 
     /// Takes the next whole picture, in the order the stream gives them.
@@ -104,6 +117,9 @@ final class DecodingQueue: @unchecked Sendable {
         let (turn, dropped) = state.withLock { state -> (Bool, UInt32?) in
             guard !state.stopped else { return (false, nil) }
             if picture.isKeyframe {
+                #if DAYLIGHT_SESSION_DIAGNOSTICS
+                state.trace?.record(.assembled, picture: picture.number)
+                #endif
                 state.dropWaiting()
                 state.needsKeyframe = false
             } else if state.needsKeyframe {
@@ -113,6 +129,9 @@ final class DecodingQueue: @unchecked Sendable {
                 state.dropWaiting()
                 state.counts.discarded += 1
                 state.counts.overflows += 1
+                #if DAYLIGHT_SESSION_DIAGNOSTICS
+                state.trace?.record(.overflow, picture: picture.number)
+                #endif
                 state.needsKeyframe = true
                 state.halt()
                 return (false, picture.number)
@@ -170,9 +189,23 @@ final class DecodingQueue: @unchecked Sendable {
                           _ decoded: DecodedPicture?) {
         let (answer, turn) = state.withLock { state -> (Answer, Bool) in
             // A picture that followed one the decoder couldn't decode.
-            guard !state.stopped, resets == state.resets else { return (.late, false) }
+            guard !state.stopped, resets == state.resets else {
+                #if DAYLIGHT_SESSION_DIAGNOSTICS
+                if isKeyframe { state.trace?.record(.discarded, picture: number) }
+                #endif
+                return (.late, false)
+            }
             state.decoding -= 1
             let answer = Self.answer(decoded, number, isKeyframe, halts, &state)
+            #if DAYLIGHT_SESSION_DIAGNOSTICS
+            if isKeyframe {
+                switch answer {
+                case .show: state.trace?.record(.decoded, picture: number)
+                case .refused: state.trace?.record(.refused, picture: number)
+                case .late: state.trace?.record(.discarded, picture: number)
+                }
+            }
+            #endif
             let turn = !state.hasTurn && !state.waiting.isEmpty
             if turn { state.hasTurn = true }
             return (answer, turn)

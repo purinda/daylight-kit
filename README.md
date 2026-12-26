@@ -309,6 +309,17 @@ sample in each interval at teardown. Counts are cumulative. Compare
 adjacent samples for changes in packet reception and decoder progress.
 Peak queue delay and keyframe waits cover the whole interval.
 
+The simulator benchmark also sets `DAYLIGHT_BENCHMARK=1` to include
+`media.keyframeTrace`. The last 256 events contain only `ageMs` at
+teardown, a numeric `kind` and an optional picture number. Kind 1 is
+a request with the newest picture reported to the sender, if known.
+Kinds 2–5 identify a keyframe assembled, decoded, discarded or refused,
+respectively. Kind 6 identifies the picture that overflowed the decoder
+queue. Use `media.assemblyNeedsKeyframe` for a wait before decoding and
+`media.awaitingKeyframe` for a wait in the decoder. Both flags reflect
+the last receiver check. A missing decode event alone cannot locate
+a loss because a frame may still be in flight at teardown.
+
 Match the UTC end time to the host log. `origin` identifies the event
 that ended playback and `reason` is the session result. For example, the
 host may end a session while a local picture stall is waiting for the
