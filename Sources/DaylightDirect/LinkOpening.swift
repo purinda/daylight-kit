@@ -134,6 +134,9 @@ final class LinkOpening: @unchecked Sendable {
         quic.initialMaxStreamsBidirectional = 3
         quic.initialMaxStreamsUnidirectional = 0
         quic.maxDatagramFrameSize = 1200
+        #if DAYLIGHT_SESSION_DIAGNOSTICS && (targetEnvironment(simulator) || os(macOS))
+        Self.applyBenchmarkMTU(to: quic, from: local, peer: host, environment: ProcessInfo.processInfo.environment)
+        #endif
         let tls = quic.securityProtocolOptions
         sec_protocol_options_set_min_tls_protocol_version(tls, .TLSv13)
         // Both ends prove themselves again on every connection.
@@ -157,6 +160,18 @@ final class LinkOpening: @unchecked Sendable {
         }, queue)
         return Self.parameters(quic, from: local, allowsCellular: pin.allowsCellular)
     }
+
+    #if DAYLIGHT_SESSION_DIAGNOSTICS && (targetEnvironment(simulator) || os(macOS))
+    /// Advertise the receive limit to the peer before QUIC negotiates its
+    /// packet size. This bounds the outer UDP payload, including QUIC overhead.
+    static func applyBenchmarkMTU(to quic: NWProtocolQUIC.Options, from local: NWEndpoint,
+                                  peer: NWEndpoint, environment: [String: String]) {
+        guard environment["DAYLIGHT_BENCHMARK"] == "1", environment["DAYLIGHT_BENCHMARK_MTU"] == "1500",
+              case .hostPort(.ipv4(.loopback), _) = local,
+              case .hostPort(.ipv4(.loopback), _) = peer else { return }
+        quic.maxUDPPayloadSize = 1500 - 20 - 8 // MTU less the IPv4 and UDP headers.
+    }
+    #endif
 
     /// LAN links never use the mobile network. Internet links use either
     /// the mapped port directly or a loopback endpoint tied to that port.

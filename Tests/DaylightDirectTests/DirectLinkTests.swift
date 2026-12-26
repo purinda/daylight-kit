@@ -49,6 +49,30 @@ struct DirectLinkTests {
 
     // MARK: Opening
 
+    #if DAYLIGHT_SESSION_DIAGNOSTICS && (targetEnvironment(simulator) || os(macOS))
+    @Test func onlyExplicitIPv4LoopbackBenchmarksChangeTheQUICPacketLimit() {
+        let enabled = ["DAYLIGHT_BENCHMARK": "1", "DAYLIGHT_BENCHMARK_MTU": "1500"]
+        let peer = NWEndpoint.hostPort(host: .ipv4(.loopback), port: 49001)
+        let other = NWEndpoint.hostPort(host: .ipv4(.any), port: .any)
+        let ipv6 = NWEndpoint.hostPort(host: .ipv6(.loopback), port: 49001)
+        func check(_ environment: [String: String], from local: NWEndpoint, to host: NWEndpoint, limited: Bool) {
+            let options = NWProtocolQUIC.Options(alpn: [LinkOpening.alpn])
+            options.maxDatagramFrameSize = 1200
+            let initial = options.maxUDPPayloadSize
+            LinkOpening.applyBenchmarkMTU(to: options, from: local, peer: host, environment: environment)
+            #expect(options.maxUDPPayloadSize == (limited ? 1472 : initial))
+            #expect(options.maxDatagramFrameSize == 1200)
+        }
+        check(enabled, from: Self.local, to: peer, limited: true)
+        check(["DAYLIGHT_BENCHMARK": "1"], from: Self.local, to: peer, limited: false)
+        check(["DAYLIGHT_BENCHMARK_MTU": "1500"], from: Self.local, to: peer, limited: false)
+        check(["DAYLIGHT_BENCHMARK": "1", "DAYLIGHT_BENCHMARK_MTU": "0"], from: Self.local, to: peer, limited: false)
+        check(enabled, from: Self.local, to: other, limited: false)
+        check(enabled, from: other, to: peer, limited: false)
+        check(enabled, from: Self.local, to: ipv6, limited: false)
+    }
+    #endif
+
     @Test(.timeLimit(.minutes(1))) func opensOnceEachEndHasProvedItself() async throws {
         let host = try await host()
         defer { host.stop() }
