@@ -23,6 +23,13 @@ struct PictureStream {
     private var last: UInt32?
     /// Nothing more can be shown until a keyframe comes.
     private(set) var needsKeyframe = true
+    /// The first missing dependency, once some of it or a later picture
+    /// has arrived. Requesting a replacement by time leaves the three
+    /// picture window intact so a late repair can still be decoded.
+    var waitingFor: UInt32? {
+        guard !needsKeyframe, let last, newest != last else { return nil }
+        return last &+ 1
+    }
     /// Packets rebuilt from parity so far.
     private(set) var rebuiltPackets = 0
     /// Pictures so far that were lost, or came too late, between two that

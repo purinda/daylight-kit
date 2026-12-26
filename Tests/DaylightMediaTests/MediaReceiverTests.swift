@@ -211,6 +211,57 @@ import Testing
         #expect(receiving.link.sent.count == 1)
     }
 
+    /// On a still desktop the next few pictures may be hundreds of
+    /// milliseconds away. A request needn't discard a late repair.
+    @Test(arguments: [false, true])
+    func asksForAMissingDependencyBeforeThePictureWindowFills(partial: Bool) async {
+        let receiving = Receiving()
+        defer { receiving.receiver.stop() }
+        var video = SyntheticVideo(number: .max)
+        receiving.link.give(Self.picture(1, &video, isKeyframe: true).datagrams)
+        await receiving.log.wait(for: .shown(.max))
+        let second = Self.picture(2, &video), third = Self.picture(3, &video, isKeyframe: false)
+        // Either only part of the second picture arrives, or only the third.
+        receiving.link.give(partial ? Array(second.datagrams.prefix(1)) : third.datagrams)
+        #expect(await receiving.goesOn())
+        receiving.clock.advance(by: .milliseconds(99))
+        #expect(await receiving.goesOn())
+        #expect(receiving.link.sent == [])
+        receiving.clock.advance(by: .milliseconds(1))
+        #expect(await receiving.goesOn())
+        #expect(receiving.link.sent == [Self.request(partial ? 0 : 1)])
+        // Late duplicates mustn't restart the wait or provoke more requests.
+        receiving.link.give(partial ? Array(second.datagrams.prefix(1)) : third.datagrams)
+        await receiving.link.drained()
+        receiving.clock.advance(by: .milliseconds(300))
+        #expect(await receiving.goesOn())
+        #expect(receiving.link.sent.count == 1)
+        receiving.link.give(second.datagrams + third.datagrams)
+        await receiving.log.wait(for: .shown(1))
+        #expect(receiving.log.shown == [.max, 0, 1])
+        receiving.clock.advance(by: .milliseconds(200))
+        #expect(await receiving.goesOn())
+        #expect(receiving.link.sent.count == 1)
+    }
+
+    @Test func aReorderedPictureCancelsItsRecoveryDeadline() async {
+        let receiving = Receiving()
+        defer { receiving.receiver.stop() }
+        var video = SyntheticVideo()
+        receiving.link.give(Self.picture(1, &video).datagrams)
+        await receiving.log.wait(for: .shown(1))
+        let second = Self.picture(2, &video), third = Self.picture(3, &video)
+        receiving.link.give(third.datagrams)
+        #expect(await receiving.goesOn())
+        receiving.clock.advance(by: .milliseconds(90))
+        receiving.link.give(second.datagrams)
+        await receiving.log.wait(for: .shown(3))
+        receiving.clock.advance(by: .milliseconds(200))
+        #expect(await receiving.goesOn())
+        #expect(receiving.link.sent == [])
+        #expect(receiving.log.shown == [1, 2, 3])
+    }
+
     @Test func asksForAKeyframeWhenAPictureCannotBeDecoded() async {
         let receiving = Receiving(refuses: [2])
         var video = SyntheticVideo()

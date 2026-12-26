@@ -182,7 +182,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
                 decoding.take(picture)
             }
             recovery.videoCame(newest: pictures.newest, needsKeyframe: pictures.needsKeyframe,
-                               passedAny: passedAny, at: now)
+                               passedAny: passedAny, waitingFor: pictures.waitingFor, at: now)
         } catch {
             unreadable += 1
         }
