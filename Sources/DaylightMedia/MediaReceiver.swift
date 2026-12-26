@@ -67,6 +67,10 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     /// The packets have made a whole picture.
     private var passedAny = false
     private var path: PathMeasure
+    #if DAYLIGHT_SESSION_DIAGNOSTICS
+    let diagnostics = MediaDiagnostics()
+    private var lastVideo: ContinuousClock.Instant?
+    #endif
 
     /// `show` is given each picture in turn, on the queue that decodes
     /// them, and shouldn't keep it long. `decoder` is the system's unless a
@@ -174,11 +178,15 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
 
     private func take(_ datagram: Data?) {
         guard !isStopped else { return }
-        guard let datagram, read(datagram) else { return fail() }
+        guard let datagram else { return fail(.datagramClosed) }
+        guard read(datagram) else { return fail(.unreadableDatagrams) }
         receiveNext()
     }
 
-    private func fail() {
+    private func fail(_ cause: MediaEndCause) {
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        diagnostics.failed(cause)
+        #endif
         stop()
         link.fail()
     }
@@ -195,6 +203,9 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
                 sound?.receive(datagram.packet)
                 return true
             }
+            #if DAYLIGHT_SESSION_DIAGNOSTICS
+            lastVideo = now
+            #endif
             let ready = try pictures.receive(datagram.packet)
             unreadable = 0
             for picture in ready {
@@ -218,9 +229,12 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         guard !isStopped else { return }
         let counts = decoding.counts
         let now = timing.now()
-        guard displays.check(at: now),
-              recovery.check(decoded: counts.decoded, awaitsKeyframe: counts.awaitsKeyframe, at: now) else {
-            return fail()
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        diagnostics.update(decoded: counts.decoded, awaitingKeyframe: counts.awaitsKeyframe, lastVideo: lastVideo, at: now)
+        #endif
+        guard displays.check(at: now) else { return fail(.displayTimeout) }
+        guard recovery.check(decoded: counts.decoded, awaitsKeyframe: counts.awaitsKeyframe, at: now) else {
+            return fail(counts.decoded == 0 ? .firstPictureTimeout : .pictureStall)
         }
         let report = ReceiverReport(path: path.reading(at: now),
                                     skippedPictures: UInt32(truncatingIfNeeded: pictures.skippedPictures),
@@ -229,6 +243,10 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         link.send(MediaMessage.report(report).bytes)
     }
 }
+
+#if DAYLIGHT_SESSION_DIAGNOSTICS
+extension MediaReceiver: DiagnosedMedia {}
+#endif
 
 private extension Duration {
     var interval: DispatchTimeInterval {

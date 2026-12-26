@@ -280,6 +280,27 @@ swift test
 xcodebuild test -scheme DaylightKit-Package -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
+### Diagnosing an iOS disconnect
+
+For a local test build only, pass
+`'OTHER_SWIFT_FLAGS=$(inherited) -DDAYLIGHT_SESSION_DIAGNOSTICS'` to
+`xcodebuild` for both the app and its packages. Check the package with
+`swift test -Xswiftc -DDAYLIGHT_SESSION_DIAGNOSTICS`.
+
+After a direct session ends, read
+`Library/Caches/Daylight-session-diagnostics.json` in the app data container
+with Xcode or `xcrun devicectl device copy from`. The phone keeps the last
+16 endings locally. iOS may purge this file. No log is sent to the host
+or coordinator. Ordinary builds neither write nor upload these entries.
+
+Match the UTC end time to the host log. `origin` identifies the event
+that ended playback and `reason` is the session result. For example, the
+host may end a session while a local picture stall is waiting for the
+host's reason. The entry retains both the host result and the earlier
+media failure. Video packet and decoding ages are approximate, sampled
+at the existing 100 ms feedback interval. A missing age indicates no
+sample of that kind. A closed stream alone cannot identify a network fault.
+
 ### How long repair and decoding take
 
 Some tests only measure, and run when asked to. They are worth reading only

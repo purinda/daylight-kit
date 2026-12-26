@@ -11,8 +11,10 @@ final class ControlChannel: @unchecked Sendable {
         case closed
         /// The host sent something that no host sends.
         case malformed
-        /// The host sent nothing for too long, or stopped reading.
+        /// The host sent nothing for too long.
         case silent
+        /// The pending control data reached the write limit.
+        case backlog
     }
 
     /// The most bytes that wait to be sent. A host that stops reading can't
@@ -65,7 +67,7 @@ final class ControlChannel: @unchecked Sendable {
     func send(_ message: ClientMessage) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard writable, let frame = try? message.frame() else { return }
-        guard waiting + frame.count <= Self.mostWaiting else { return fail(.silent) }
+        guard waiting + frame.count <= Self.mostWaiting else { return fail(.backlog) }
         waiting += frame.count
         // A stream that can't be written can't be read either, and reading
         // says why.
@@ -83,10 +85,28 @@ final class ControlChannel: @unchecked Sendable {
         timer = nil
     }
 
+    #if DAYLIGHT_SESSION_DIAGNOSTICS
+    private(set) var readError: String?
+
+    // Keep numeric codes only. Error descriptions can include endpoint details.
+    private func note(_ error: NWError?) {
+        switch error {
+        case .posix(let code): readError = "posix/\(code.rawValue)"
+        case .dns(let code): readError = "dns/\(code)"
+        case .tls(let code): readError = "tls/\(code)"
+        case nil: break
+        default: readError = "other"
+        }
+    }
+    #endif
+
     private func readHeader() {
         stream.receive(minimumIncompleteLength: ControlFrame.headerSize, maximumLength: ControlFrame.headerSize) {
-            [weak self] data, _, ended, _ in
+            [weak self] data, _, ended, error in
             guard let self, deliver != nil else { return }
+            #if DAYLIGHT_SESSION_DIAGNOSTICS
+            note(error)
+            #endif
             // Every message has a payload, so a stream that ends with a
             // header is as closed as one that ends in it.
             guard !ended, let data, data.count == ControlFrame.headerSize else { return fail(.closed) }
@@ -96,8 +116,11 @@ final class ControlChannel: @unchecked Sendable {
 
     private func readPayload(of header: HostMessage.Header) {
         stream.receive(minimumIncompleteLength: header.length, maximumLength: header.length) {
-            [weak self] data, _, ended, _ in
+            [weak self] data, _, ended, error in
             guard let self, let deliver else { return }
+            #if DAYLIGHT_SESSION_DIAGNOSTICS
+            note(error)
+            #endif
             guard let data, data.count == header.length else { return fail(.closed) }
             lastHeard = .now
             do {

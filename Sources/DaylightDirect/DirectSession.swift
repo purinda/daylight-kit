@@ -169,6 +169,9 @@ private final class SessionCore: @unchecked Sendable {
     // Everything below belongs to `queue`, the link's own.
     private let channel: ControlChannel
     private var phase = Phase.new
+    #if DAYLIGHT_SESSION_DIAGNOSTICS
+    private var playbackStarted: ContinuousClock.Instant?
+    #endif
     private var launching: (request: LaunchRequest, continuation: CheckedContinuation<Launched, Never>)?
     private var inputAllowed = false
     private var media: (any SessionMedia)?
@@ -236,8 +239,8 @@ private final class SessionCore: @unchecked Sendable {
     func mediaFailed() {
         queue.async { [self] in
             guard case .playing = phase else { return }
-            guard channel.silence < timing.lost else { return end(.timedOut, telling: true) }
-            queue.after(timing.grace) { self.end(.mediaFailed, telling: true) }
+            guard channel.silence < timing.lost else { return end(.timedOut, telling: true, origin: .media) }
+            queue.after(timing.grace) { self.end(.mediaFailed, telling: true, origin: .media) }
         }
     }
 
@@ -266,6 +269,9 @@ private final class SessionCore: @unchecked Sendable {
     private func begin(_ media: any SessionMedia, _ ended: @escaping @Sendable (EndReason) -> Void) {
         guard case .launched = phase else { return }
         phase = .playing
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        playbackStarted = .now
+        #endif
         self.media = media
         self.ended = ended
         media.start()
@@ -289,18 +295,31 @@ private final class SessionCore: @unchecked Sendable {
         case (.success(.media(let message)), .playing): media?.receive(message)
         // Nothing takes it before the desktop plays.
         case (.success(.media), .launched): break
-        case (.success(.end(let reason)), _): end(reason, telling: false)
-        case (.success, _), (.failure(.malformed), _): end(.protocolError, telling: true)
-        case (.failure(.silent), _): end(.timedOut, telling: true)
-        case (.failure(.closed), _): end(.disconnected, telling: false)
+        case (.success(.end(let reason)), _): end(reason, telling: false, origin: .host)
+        case (.success, _), (.failure(.malformed), _): end(.protocolError, telling: true, origin: .protocolError)
+        case (.failure(.silent), _): end(.timedOut, telling: true, origin: .controlTimeout)
+        case (.failure(.backlog), _): end(.timedOut, telling: true, origin: .controlBacklog)
+        case (.failure(.closed), _): end(.disconnected, telling: false, origin: .controlClosed)
         }
     }
 
     /// Ends the desktop, once, `telling` the Mac why unless it said so
     /// itself. A launch still waiting fails, `as` told or for the same
     /// reason.
-    private func end(_ reason: EndReason, telling: Bool, as failure: LaunchError? = nil) {
+    private func end(_ reason: EndReason, telling: Bool, origin: SessionEndOrigin = .clientStop,
+                     as failure: LaunchError? = nil) {
         if case .ended = phase { return }
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        if let playbackStarted {
+            let now = ContinuousClock.now
+            SessionLog.record(SessionDiagnosticEvent(
+                endedAt: Date(), durationMs: milliseconds(playbackStarted.duration(to: now)),
+                reason: String(describing: reason), origin: origin,
+                controlSilenceMs: milliseconds(channel.silence), controlError: channel.readError,
+                media: (media as? any DiagnosedMedia)?.diagnostics.summary(at: now)
+            ))
+        }
+        #endif
         phase = .ended(reason)
         inputState.withLock { $0.allowed = false }
         media?.stop()

@@ -135,6 +135,9 @@ import Testing
         await receiving.log.wait(for: .shown(2))
         receiving.link.give(almost + [unreadable[0]] + missed.datagrams)
         for await _ in receiving.link.failures { break }
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        #expect(receiving.receiver.diagnostics.failure == .unreadableDatagrams)
+        #endif
         #expect(!receiving.link.isAsked)
         #expect(receiving.log.shown == [1, 2])
         #expect(receiving.link.sent == [])
@@ -144,6 +147,9 @@ import Testing
         let receiving = Receiving()
         receiving.link.give([nil])
         for await _ in receiving.link.failures { break }
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        #expect(receiving.receiver.diagnostics.failure == .datagramClosed)
+        #endif
         #expect(!receiving.link.isAsked)
         // The decoder lets go of the hardware.
         await receiving.log.wait(for: .reset)
@@ -350,6 +356,9 @@ import Testing
         #expect(await receiving.goesOn())
         receiving.clock.advance(by: .milliseconds(100))
         for await _ in receiving.link.failures { break }
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        #expect(receiving.receiver.diagnostics.failure == .pictureStall)
+        #endif
         // It takes the datagram it had asked for, and asks for no more.
         receiving.link.give([Self.sound])
         try await Task.sleep(for: .milliseconds(50))
@@ -368,6 +377,9 @@ import Testing
         #expect(await receiving.goesOn())
         receiving.clock.advance(by: .milliseconds(100))
         for await _ in receiving.link.failures { break }
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        #expect(receiving.receiver.diagnostics.failure == .firstPictureTimeout)
+        #endif
         #expect(receiving.link.sent.count == 9)
     }
 
