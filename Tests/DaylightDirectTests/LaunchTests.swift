@@ -4,6 +4,12 @@ import Testing
 
 /// Asking for a desktop, and reading what the host will send.
 struct LaunchTests {
+    #if DAYLIGHT_REFERENCE_STREAM
+    private static let version: UInt8 = 0xf2
+    #else
+    private static let version: UInt8 = 1
+    #endif
+
     private func request(width: Int = 2560, height: Int = 1440, frameRate: Int = 60, allowsHEVC: Bool = true,
                          audio: Bool = true, startBitrate: Int = 40_000, maximumBitrate: Int = 60_000,
                          sharing: SharingDirections = [.sendText, .receiveFiles]) -> LaunchRequest? {
@@ -14,13 +20,13 @@ struct LaunchTests {
     /// 2560 by 1440 at 60, HEVC and sound, 40 to 60 Mb/s, sending text and
     /// receiving files.
     private static let requestWire: [UInt8] = [
-        1, 6, 0x0A, 0x00, 0x05, 0xA0, 0, 60, 0, 0, 0x9C, 0x40, 0, 0, 0xEA, 0x60, 9, 0,
+        version, 6, 0x0A, 0x00, 0x05, 0xA0, 0, 60, 0, 0, 0x9C, 0x40, 0, 0, 0xEA, 0x60, 9, 0,
     ]
 
     /// 3840 by 2160 at 60, HEVC without sound, 60 to 80 Mb/s, input allowed,
     /// text both ways.
     private static let replyWire: [UInt8] = [
-        1, 1, 1, 0x0F, 0x00, 0x08, 0x70, 0, 60, 0, 0, 0xEA, 0x60, 0, 1, 0x38, 0x80, 3,
+        version, 1, 1, 0x0F, 0x00, 0x08, 0x70, 0, 60, 0, 0, 0xEA, 0x60, 0, 1, 0x38, 0x80, 3,
     ]
 
     @Test func laysOutTheRequestTheHostReads() throws {
@@ -38,7 +44,7 @@ struct LaunchTests {
         #expect(request(sharing: SharingDirections(rawValue: 0xF1))?.wire[16] == 1)
         // The ends of every range.
         #expect(request(width: 4096, height: 2, frameRate: 240, startBitrate: 1_000, maximumBitrate: 150_000)?.wire
-                == Data([1, 6, 0x10, 0, 0, 2, 0, 240, 0, 0, 0x03, 0xE8, 0, 2, 0x49, 0xF0, 9, 0]))
+                == Data([Self.version, 6, 0x10, 0, 0, 2, 0, 240, 0, 0, 0x03, 0xE8, 0, 2, 0x49, 0xF0, 9, 0]))
     }
 
     @Test func refusesToAskForWhatNoHostSends() {
@@ -82,7 +88,7 @@ struct LaunchTests {
     private func possible(_ bytes: [UInt8]) -> Bool {
         func number(_ places: ClosedRange<Int>) -> Int { bytes[places].reduce(0) { $0 * 256 + Int($1) } }
         let sides = [number(3...4), number(5...6)], first = number(9...12), highest = number(13...16)
-        return bytes[0] == 1 && bytes[1] < 2 && bytes[2] < 4 && bytes[17] < 16
+        return bytes[0] == Self.version && bytes[1] < 2 && bytes[2] < 4 && bytes[17] < 16
             && sides.allSatisfy { $0 >= 2 && $0 <= 4096 && $0 % 2 == 0 }
             && number(7...8) >= 1 && number(7...8) <= 240
             && first >= 1_000 && first <= highest && highest <= 150_000

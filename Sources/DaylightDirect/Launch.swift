@@ -1,9 +1,16 @@
 import DaylightWire
 import Foundation
 
-/// The version of the control protocol both messages below carry. A host
-/// refuses any other version rather than guess at it.
+// A generated-scene test must never start a normal desktop. Both ends
+// check this byte before capture. No fallback is permitted.
+#if DAYLIGHT_REFERENCE_STREAM
+extension LaunchRequest {
+    public static let referenceControlVersion: UInt8 = 0xf2
+}
+let controlVersion = LaunchRequest.referenceControlVersion
+#else
 let controlVersion: UInt8 = 1
+#endif
 
 /// How the Mac's pictures are compressed.
 public enum VideoCodec: UInt8, Sendable, Hashable, CaseIterable {
