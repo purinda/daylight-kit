@@ -195,6 +195,22 @@ import Testing
 
     // MARK: Keyframes
 
+    @Test func optedInHostReceivesTheTimeUntilVideoResumes() async {
+        let r = Receiving()
+        defer { r.receiver.stop() }
+        r.receiver.receive(Data([1, 8, 1]))
+        var video = SyntheticVideo()
+        r.link.give(Self.picture(1, &video).datagrams)
+        await r.log.wait(for: .shown(1))
+        _ = Self.picture(2, &video)
+        r.link.give((3...5).flatMap { Self.picture($0, &video).datagrams })
+        #expect(await r.link.nextMessages(1) == [Self.request(5)])
+        r.clock.advance(by: .milliseconds(300))
+        r.link.give(Self.picture(6, &video, isKeyframe: true).datagrams)
+        await r.log.wait(for: .shown(6))
+        #expect(await r.link.nextMessages(1) == [Data([1, 9, 1, 44])])
+    }
+
     @Test func asksForAKeyframeWhenAPictureIsLost() async {
         let receiving = Receiving()
         var video = SyntheticVideo()

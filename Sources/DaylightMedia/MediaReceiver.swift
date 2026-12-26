@@ -54,6 +54,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     private let decoding: DecodingQueue
     private let sound: MacSound?
     private let recovery: VideoRecovery
+    private let recoveryTiming: RecoveryTiming
     private let life: OSAllocatedUnfairLock<Life>
     private let pointer = PointerFollowing()
     let cursorRequest: Data?
@@ -73,7 +74,12 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         let queue = DispatchQueue(label: "app.daylight.kit.media", qos: .userInteractive)
         let life = OSAllocatedUnfairLock(uncheckedState: Life())
         let now = timing.now
-        let recovery = VideoRecovery(timing: timing.video, at: now()) { [link] in link.send($0.bytes) }
+        let measured = RecoveryTiming()
+        recoveryTiming = measured
+        let recovery = VideoRecovery(timing: timing.video, at: now()) { [link] request in
+            if case .keyframeRequest(let newest) = request { measured.requested(newest, at: now()) }
+            link.send(request.bytes)
+        }
         pictures = PictureStream(codec: codec)
         path = PathMeasure(at: now())
         self.cursorRequest = localCursor ? MediaMessage.localCursor.bytes : nil
@@ -83,7 +89,11 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         self.queue = queue
         self.life = life
         self.recovery = recovery
-        decoding = DecodingQueue(decoder: decoder ?? HardwareDecoder(codec: codec), show: show) { number in
+        decoding = DecodingQueue(decoder: decoder ?? HardwareDecoder(codec: codec), show: { picture in
+            let report = measured.decoded(picture.number, now: now)
+            show(picture)
+            if let report, !life.withLockUnchecked(\.stopped) { link.send(report) }
+        }) { number in
             queue.async {
                 guard !life.withLockUnchecked(\.stopped) else { return }
                 recovery.decodingHalted(at: number, now: now())
@@ -110,13 +120,14 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         receiveNext()
     }
 
-    /// Passes over anything but where the pointer is: what the Mac says of
-    /// its bitrate, and what a later version might say.
+    /// Unknown extensions and host bitrate notices are safe to ignore.
     func receive(_ message: Data) {
         if cursorRequest != nil, let cursor = DesktopCursor(message) {
             pointer.came(cursor)
         } else if let place = PointerPlace(message) {
             pointer.came(place)
+        } else {
+            recoveryTiming.configure(message)
         }
     }
 
