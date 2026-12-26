@@ -42,9 +42,6 @@ struct ArrivingPicture {
     private var blocks: [PacketBlock?]
     /// The picture, once enough of it has come.
     private(set) var whole: EncodedPicture?
-    /// An out-of-order picture may still be a keyframe until its first
-    /// piece arrives or is repaired. Only assembly validates the header.
-    private(set) var mayBeKeyframe = true
 
     /// Nothing of the picture that `packet` is part of.
     init(for packet: VideoPacket) {
@@ -55,19 +52,16 @@ struct ArrivingPicture {
     }
 
     /// Takes one of the picture's packets. Returns how many others that let
-    /// it rebuild, or nil if the packet added nothing.
+    /// it rebuild.
     ///
     /// Fails if the packet doesn't belong with the others, or if together
     /// they aren't a picture. Nothing more can come of this picture then.
-    mutating func insert(_ packet: VideoPacket, _ codec: VideoCodec) throws(WireError) -> Int? {
+    mutating func insert(_ packet: VideoPacket, _ codec: VideoCodec) throws(WireError) -> Int {
         guard packet.ticks == ticks, packet.blocks == blocks.count, packet.shape.isProtected == isProtected
         else { throw .malformed }
-        guard whole == nil else { return nil }
+        guard whole == nil else { return 0 }
         if blocks[packet.block] == nil { blocks[packet.block] = PacketBlock(for: packet) }
-        guard let rebuilt = try blocks[packet.block]!.insert(packet) else { return nil }
-        if packet.block == 0, packet.index == 0 || blocks[0]!.isWhole {
-            mayBeKeyframe = blocks[0]!.withPacket(0) { $0[VideoPacket.headerSize + 3] == 2 }
-        }
+        let rebuilt = try blocks[packet.block]!.insert(packet)
         guard blocks.allSatisfy({ $0?.isWhole == true }) else { return rebuilt }
         whole = try assemble(blocks.compactMap(\.self), codec)
         // Keeps their number, and lets go of what they held.

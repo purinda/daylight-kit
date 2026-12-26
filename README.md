@@ -152,6 +152,18 @@ mode is fixed until disconnect. `followCursor(nil)` only detaches a listener.
 The latest record is replayed to new listeners and also supplies positions
 for `followPointer` without a second subscription.
 
+## Recovering video during a direct session
+
+The receiver keeps the newest three pictures for reordering and repair.
+It asks for a keyframe when a required picture falls outside that window,
+the decoder needs a fresh picture, or decoding stalls for a second.
+A gap that lasts one 100 ms feedback interval can still close on its own.
+Keyframe requests are at least 250 ms apart.
+
+When a paired Mac enables recovery timing, the receiver reports how long
+it took to decode a picture at or beyond the first outstanding request.
+Retries keep the original start time. A late repair can also end the wait.
+
 ## Changing displays during a direct session
 
 After `DesktopMedia.play` returns, call `followDisplays` and show a picker

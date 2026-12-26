@@ -11,14 +11,6 @@ import Foundation
 /// it, so once one is lost the rest are useless until a keyframe, which is
 /// passed on as soon as it is whole.
 struct PictureStream {
-    /// What the latest packet contributed to recovery. Only a useful
-    /// piece of the newest possible keyframe can extend its wait.
-    enum Update {
-        case ignored, older, assemblingKeyframe, other
-    }
-
-    private(set) var update = Update.ignored
-
     /// How many of the newest pictures can still be completed.
     private static let window: UInt32 = 3
 
@@ -31,13 +23,6 @@ struct PictureStream {
     private var last: UInt32?
     /// Nothing more can be shown until a keyframe comes.
     private(set) var needsKeyframe = true
-    /// The first missing dependency, once some of it or a later picture
-    /// has arrived. Requesting a replacement by time leaves the three
-    /// picture window intact so a late repair can still be decoded.
-    var waitingFor: UInt32? {
-        guard !needsKeyframe, let last, newest != last else { return nil }
-        return last &+ 1
-    }
     /// Packets rebuilt from parity so far.
     private(set) var rebuiltPackets = 0
     /// Pictures so far that were lost, or came too late, between two that
@@ -52,25 +37,15 @@ struct PictureStream {
     /// if the packet can't be read or doesn't fit its picture, which is then
     /// given up.
     mutating func receive(_ bytes: Data) throws(WireError) -> [EncodedPicture] {
-        update = .ignored
         let packet = try VideoPacket(bytes)
         guard admit(packet.picture) else { return [] }
         do throws(WireError) {
-            guard let rebuilt = try arriving[packet.picture, default: ArrivingPicture(for: packet)].insert(packet, codec)
-            else { return [] }
-            rebuiltPackets += rebuilt
+            rebuiltPackets += try arriving[packet.picture, default: ArrivingPicture(for: packet)].insert(packet, codec)
         } catch {
             arriving[packet.picture] = nil
             throw error
         }
-        let ready = ready(after: packet.picture)
-        if packet.picture != newest {
-            update = .older
-        } else {
-            // A completed keyframe has already been passed on.
-            update = arriving[packet.picture]?.mayBeKeyframe == true ? .assemblingKeyframe : .other
-        }
-        return ready
+        return ready(after: packet.picture)
     }
 
     /// Whether `picture` may still be shown. One newer than any before ends

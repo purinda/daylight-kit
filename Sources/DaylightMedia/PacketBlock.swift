@@ -31,22 +31,21 @@ struct PacketBlock {
     var isWhole: Bool { arrived == shape.data }
 
     /// Takes a packet, and rebuilds the block's missing data once enough
-    /// have come. Returns how many packets that rebuilt, or nil if this
-    /// packet added nothing.
+    /// have come. Returns how many packets that rebuilt.
     ///
     /// Fails if the packet doesn't belong with the others, or isn't the same
     /// as the one it repeats, or if what was rebuilt isn't a piece of a
     /// picture. The block is no use after that.
-    mutating func insert(_ packet: VideoPacket) throws(WireError) -> Int? {
+    mutating func insert(_ packet: VideoPacket) throws(WireError) -> Int {
         guard packet.shape == shape, packet.firstSequence == firstSequence else { throw .malformed }
         // Whatever else comes isn't needed.
-        guard !isWhole else { return nil }
+        guard !isWhole else { return 0 }
         let start = packet.index * VideoPacket.size
         let place = start..<start + packet.bytes.count
         let isLast = packet.index == shape.data - 1
         guard missing[packet.index] == 1 else {
             guard !isLast || lastLength == packet.bytes.count, packets[place] == packet.bytes else { throw .malformed }
-            return nil
+            return 0
         }
         packets.replaceSubrange(place, with: packet.bytes)
         missing[packet.index] = 0

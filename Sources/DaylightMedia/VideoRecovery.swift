@@ -15,9 +15,6 @@ final class VideoRecovery: @unchecked Sendable {
         /// The least time between two requests. The Mac sends no more
         /// keyframes than one in this long either.
         var interval: Duration = .milliseconds(250)
-        /// Time to allow for reordering if the three-picture window
-        /// hasn't filled. A still desktop may send only four per second.
-        var reorder: Duration = .milliseconds(100)
         /// How long after the first packet of video the first keyframe has
         /// to come whole, before it is asked for again.
         var startup: Duration = .milliseconds(300)
@@ -38,9 +35,6 @@ final class VideoRecovery: @unchecked Sendable {
     private var newest: UInt32?
     private var streamNeedsKeyframe = false
     private var passedAny = false
-    private var waiting: (number: UInt32, since: Instant, asked: Bool)?
-    /// The last new piece of the newest possible keyframe.
-    private var assembling: Instant?
     private var firstVideo: Instant?
     private var asked: Instant?
     /// Packets of video since a keyframe was last asked for.
@@ -66,24 +60,13 @@ final class VideoRecovery: @unchecked Sendable {
     /// A packet of video came. `newest` is the newest picture that any
     /// packet so far was part of, `needsKeyframe` whether the packets that
     /// have come can make no picture until a keyframe, and `passedAny`
-    /// whether they have made a whole picture yet. `waitingFor` names a
-    /// missing picture that can still be repaired.
-    func videoCame(newest: UInt32?, needsKeyframe: Bool, passedAny: Bool, waitingFor: UInt32? = nil,
-                   update: PictureStream.Update = .other, at now: Instant) {
-        switch update {
-        case .ignored: return
-        case .older: break
-        case .assemblingKeyframe: assembling = now
-        case .other: assembling = nil
-        }
+    /// whether they have made a whole picture yet.
+    func videoCame(newest: UInt32?, needsKeyframe: Bool, passedAny: Bool, at now: Instant) {
         if firstVideo == nil { firstVideo = now }
         packetsSinceAsked += 1
         self.newest = newest
         streamNeedsKeyframe = needsKeyframe
         self.passedAny = passedAny
-        if waitingFor != waiting?.number {
-            waiting = waitingFor.map { ($0, now, false) }
-        }
         if needsKeyframe { askForKeyframe(at: now) }
     }
 
@@ -106,30 +89,21 @@ final class VideoRecovery: @unchecked Sendable {
         let quiet = progress.duration(to: now)
         guard quiet < (decoded == 0 ? timing.first : timing.later) else { return false }
         if !awaitsKeyframe { halted = nil }
-        // Ask once for a gap even when there aren't enough later
-        // pictures to prove the loss. A late repair cancels this wait.
-        if let waiting, !waiting.asked, waiting.since.duration(to: now) >= timing.reorder {
-            askForKeyframe(at: now)
-        }
         // Pictures keep coming that nothing can be made of.
         if streamNeedsKeyframe || halted != nil, packetsSinceAsked > 0 { askForKeyframe(at: now) }
         // The keyframe sent in answer may have been lost whole, so that
         // nothing arrives to say so.
         if quiet >= timing.stall, asked.map({ $0.duration(to: now) >= timing.stall }) ?? true {
-            askForKeyframe(at: now, stalled: true)
+            askForKeyframe(at: now)
         }
         return true
     }
 
-    private func askForKeyframe(at now: Instant, stalled: Bool = false) {
+    private func askForKeyframe(at now: Instant) {
         // The first keyframe may still be arriving.
         if !passedAny, let firstVideo, firstVideo.duration(to: now) < timing.startup { return }
         if let asked, asked.duration(to: now) < timing.interval { return }
-        // A large keyframe may still be coming in over a slow path.
-        // Only new pieces buy it time, never beyond the stall check.
-        if !stalled, let assembling, assembling.duration(to: now) < timing.reorder { return }
         asked = now
-        waiting?.asked = true
         packetsSinceAsked = 0
         // The Mac may have sent a keyframe up to where decoding stopped,
         // which came whole and is no answer.
