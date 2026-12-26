@@ -319,7 +319,8 @@ private final class SessionCore: @unchecked Sendable {
                 reason: String(describing: reason), origin: origin,
                 controlSilenceMs: milliseconds(channel.silence), controlError: channel.readError,
                 media: (media as? any DiagnosedMedia)?.diagnostics.summary(at: now),
-                attemptID: attemptID, endedAtMs: Int64(endedAt.timeIntervalSince1970 * 1000)
+                attemptID: attemptID, endedAtMs: Int64(endedAt.timeIntervalSince1970 * 1000),
+                controlWrites: channel.controlWrites?.summary(at: now)
             ))
         }
         #endif

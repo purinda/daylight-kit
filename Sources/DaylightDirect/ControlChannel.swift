@@ -71,8 +71,14 @@ final class ControlChannel: @unchecked Sendable {
         waiting += frame.count
         // A stream that can't be written can't be read either, and reading
         // says why.
-        stream.send(content: frame, completion: .contentProcessed { [weak self] _ in
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        let tracked = controlWrites?.attempt(message, at: .now)
+        #endif
+        stream.send(content: frame, completion: .contentProcessed { [weak self] error in
             self?.waiting -= frame.count
+            #if DAYLIGHT_SESSION_DIAGNOSTICS
+            if let tracked { self?.controlWrites?.complete(tracked, succeeded: error == nil, at: .now) }
+            #endif
         })
     }
 
@@ -87,6 +93,8 @@ final class ControlChannel: @unchecked Sendable {
 
     #if DAYLIGHT_SESSION_DIAGNOSTICS
     private(set) var readError: String?
+    private(set) var controlWrites = ProcessInfo.processInfo.environment["DAYLIGHT_BENCHMARK"] == "1"
+        ? ControlWriteDiagnostics() : nil
 
     // Keep numeric codes only. Error descriptions can include endpoint details.
     private func note(_ error: NWError?) {

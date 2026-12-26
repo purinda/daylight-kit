@@ -145,6 +145,63 @@ func milliseconds(_ duration: Duration) -> Int {
     max(0, Int((duration / .milliseconds(1)).rounded()))
 }
 
+/// Owned by the serial control queue. Count only the two media writes that
+/// drive recovery. A successful local callback does not establish delivery.
+struct ControlWriteDiagnostics {
+    enum Kind: Sendable { case request, feedback }
+
+    struct Counts: Codable, Sendable, Equatable {
+        let attempted, processed, errors, outstanding: Int
+        let lastAttemptAgeMs, lastProcessedAgeMs: Int?
+    }
+
+    struct Summary: Codable, Sendable, Equatable {
+        let requests, feedback: Counts
+    }
+
+    private struct Progress {
+        var attempted = 0, processed = 0, errors = 0
+        var lastAttempt, lastProcessed: ContinuousClock.Instant?
+
+        func counts(at now: ContinuousClock.Instant) -> Counts {
+            Counts(attempted: attempted, processed: processed, errors: errors,
+                   outstanding: attempted - processed - errors,
+                   lastAttemptAgeMs: lastAttempt.map { milliseconds($0.duration(to: now)) },
+                   lastProcessedAgeMs: lastProcessed.map { milliseconds($0.duration(to: now)) })
+        }
+    }
+
+    private var writes: [Kind: Progress] = [:]
+
+    /// Recognise the v1 media envelope without keeping any payload.
+    mutating func attempt(_ message: ClientMessage, at now: ContinuousClock.Instant) -> Kind? {
+        guard case .media(let payload) = message, payload.first == 1 else { return nil }
+        let kind: Kind
+        switch (payload.dropFirst().first, payload.count) {
+        case (1, 7): kind = .request
+        case (2, 30): kind = .feedback
+        default: return nil
+        }
+        writes[kind, default: Progress()].attempted += 1
+        writes[kind]?.lastAttempt = now
+        return kind
+    }
+
+    mutating func complete(_ kind: Kind, succeeded: Bool, at now: ContinuousClock.Instant) {
+        if succeeded {
+            writes[kind]?.processed += 1
+            writes[kind]?.lastProcessed = now
+        } else {
+            writes[kind]?.errors += 1
+        }
+    }
+
+    func summary(at now: ContinuousClock.Instant) -> Summary {
+        Summary(requests: writes[.request, default: Progress()].counts(at: now),
+                feedback: writes[.feedback, default: Progress()].counts(at: now))
+    }
+}
+
 struct SessionDiagnosticEvent: Codable, Sendable, Equatable {
     let endedAt: Date
     let durationMs: Int
@@ -156,5 +213,6 @@ struct SessionDiagnosticEvent: Codable, Sendable, Equatable {
     // Absent from older entries and clients without an app-level trace.
     var attemptID: UUID?
     var endedAtMs: Int64?
+    var controlWrites: ControlWriteDiagnostics.Summary?
 }
 #endif

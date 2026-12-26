@@ -4,6 +4,36 @@ import Foundation
 import Testing
 
 struct SessionDiagnosticsTests {
+    @Test func controlWritesSeparateLocalCompletionsFromMissingAndFailedCallbacks() throws {
+        let start = ContinuousClock.now
+        var trace = ControlWriteDiagnostics()
+        let request = ClientMessage.media(Data([1, 1, 1, 1, 2, 3, 4]))
+        let report = ClientMessage.media(Data([1, 2] + Array(repeating: 0, count: 28)))
+        #expect(trace.attempt(.ping(1), at: start) == nil)
+        #expect(trace.attempt(.media(Data([1, 6])), at: start) == nil)
+        #expect(trace.attempt(.media(Data([1, 1])), at: start) == nil)
+        #expect(trace.attempt(.media(Data([2, 1, 1, 1, 2, 3, 4])), at: start) == nil)
+
+        let first = trace.attempt(request, at: start)
+        let feedback = trace.attempt(report, at: start)
+        trace.complete(try #require(feedback), succeeded: false, at: start + .milliseconds(10))
+        trace.complete(try #require(first), succeeded: true, at: start + .milliseconds(50))
+        _ = trace.attempt(request, at: start + .milliseconds(250))
+        let summary = trace.summary(at: start + .seconds(1))
+        #expect(summary.requests == .init(attempted: 2, processed: 1, errors: 0, outstanding: 1,
+                                          lastAttemptAgeMs: 750, lastProcessedAgeMs: 950))
+        #expect(summary.feedback == .init(attempted: 1, processed: 0, errors: 1, outstanding: 0,
+                                          lastAttemptAgeMs: 1000, lastProcessedAgeMs: nil))
+        var event = SessionDiagnosticEvent(endedAt: Date(timeIntervalSince1970: 100), durationMs: 1000,
+                                           reason: "timedOut", origin: .media, controlSilenceMs: 900,
+                                           controlError: nil, media: nil)
+        let older = try JSONEncoder().encode(event)
+        #expect(try JSONDecoder().decode(SessionDiagnosticEvent.self, from: older).controlWrites == nil)
+        event.controlWrites = summary
+        let data = try JSONEncoder().encode(event)
+        #expect(try JSONDecoder().decode(SessionDiagnosticEvent.self, from: data) == event)
+    }
+
     @Test func benchmarkTraceIsBoundedAndUsesRelativeTimes() throws {
         let start = ContinuousClock.now
         let media = MediaDiagnostics(traceKeyframes: true)
