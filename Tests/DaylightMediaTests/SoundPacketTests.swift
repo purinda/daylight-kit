@@ -79,6 +79,30 @@ import Testing
         #expect(block.insert(payloads[0], at: 0).isEmpty)
     }
 
+    @Test func compactAudioRequiresAnExplicitDiagnosticBenchmark() throws {
+        let header = Data([0x80, 0x62, 0xFF, 0xFE, 0, 0, 0, 5, 0, 0, 0, 0])
+        for length in [0, 41, 128] {
+            let packet = header + Data(repeating: 1, count: length)
+            #expect(throws: WireError.self) { try SoundPacket(packet) }
+        }
+        for length in [1, 3, 40] {
+            let opus = Data(repeating: 8, count: length)
+            let packet = header + opus
+            #if DAYLIGHT_SESSION_DIAGNOSTICS
+            if ProcessInfo.processInfo.environment["DAYLIGHT_BENCHMARK"] == "1" {
+                guard case let .sound(sequence, payload) = try SoundPacket(packet) else {
+                    Issue.record("Compact packet was treated as repair")
+                    return
+                }
+                #expect(sequence == 0xFFFE)
+                #expect(SoundPacket.opus(in: payload) == opus)
+                continue
+            }
+            #endif
+            #expect(throws: WireError.self) { try SoundPacket(packet) }
+        }
+    }
+
     @Test func refusesWhatNoMacSends() {
         func changed(_ packet: Data, _ index: Int, _ byte: UInt8) -> Data {
             var packet = packet

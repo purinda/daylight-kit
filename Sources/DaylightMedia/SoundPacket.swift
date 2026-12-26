@@ -32,6 +32,10 @@ enum SoundPacket: Equatable {
     private static let headerSize = 12
     private static let repairHeaderSize = 24
 
+    #if DAYLIGHT_SESSION_DIAGNOSTICS
+    private static let acceptsCompact = ProcessInfo.processInfo.environment["DAYLIGHT_BENCHMARK"] == "1"
+    #endif
+
     /// Fails for a packet that no Mac sends.
     init(_ packet: Data) throws(WireError) {
         guard packet.count > Self.headerSize else { throw .truncated }
@@ -43,6 +47,18 @@ enum SoundPacket: Equatable {
             let payload = Data(packet.dropFirst(Self.headerSize))
             guard Self.opus(in: payload) != nil else { throw .malformed }
             self = .sound(sequence: sequence, payload: payload)
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        case 0x62 where Self.acceptsCompact:
+            // The simulator benchmark can switch whole blocks to unpadded
+            // 5 ms stereo Opus, at most 64 kbps, without repair packets.
+            // Restore the normal payload shape before entering the sound queue.
+            let length = packet.count - Self.headerSize
+            guard length <= 40 else { throw .malformed }
+            let padding = Self.payloadSize - length
+            var payload = Data(packet.dropFirst(Self.headerSize))
+            payload.append(Data(repeating: UInt8(padding), count: padding))
+            self = .sound(sequence: sequence, payload: payload)
+        #endif
         case 0x7F:
             guard packet.count == Self.repairHeaderSize + Self.payloadSize else { throw .malformed }
             let (index, repaired, block) = packet.withUnsafeBytes {
