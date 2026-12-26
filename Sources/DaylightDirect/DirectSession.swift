@@ -54,8 +54,8 @@ public final class DirectSession: Sendable {
 
     /// Sends pointer and key messages to the Mac, in order. Returns false,
     /// having sent none, if the Mac doesn't take input from this device or
-    /// the desktop isn't playing. The Mac drops what comes before its first
-    /// picture.
+    /// the desktop isn't playing or is changing displays. The Mac drops
+    /// what comes before its first picture.
     @discardableResult
     public func send(_ input: [InputMessage]) -> Bool {
         core.send(input)
@@ -127,6 +127,12 @@ package struct MediaLink: Sendable {
         return true
     }
 
+    /// Suspend new input during display changes. Resuming never changes
+    /// the host's input permission.
+    package func pauseInput(_ paused: Bool) {
+        core.pauseInput(paused)
+    }
+
     /// Ends the desktop because its media can't go on.
     package func fail() {
         core.mediaFailed()
@@ -158,8 +164,8 @@ private final class SessionCore: @unchecked Sendable {
     let link: DirectLink
     private let timing: SessionTiming
     private let queue: DispatchQueue
-    /// The Mac takes this device's input, and the desktop is playing.
-    private let takesInput = OSAllocatedUnfairLock(initialState: false)
+    /// Switching screens may suspend input but never grant it.
+    private let inputState = OSAllocatedUnfairLock(initialState: (allowed: false, paused: false))
     // Everything below belongs to `queue`, the link's own.
     private let channel: ControlChannel
     private var phase = Phase.new
@@ -200,9 +206,17 @@ private final class SessionCore: @unchecked Sendable {
     }
 
     func send(_ input: [InputMessage]) -> Bool {
-        guard takesInput.withLock({ $0 }) else { return false }
-        queue.async { input.forEach { self.channel.send(.input($0)) } }
-        return true
+        // Admit and enqueue under the same lock. A choice on another
+        // thread must never overtake input for the previous display.
+        inputState.withLock { state in
+            guard state.allowed && !state.paused else { return false }
+            queue.async { input.forEach { self.channel.send(.input($0)) } }
+            return true
+        }
+    }
+
+    func pauseInput(_ paused: Bool) {
+        inputState.withLock { $0.paused = paused }
     }
 
     func send(media message: Data) {
@@ -259,7 +273,7 @@ private final class SessionCore: @unchecked Sendable {
             channel.send(.media(request))
         }
         channel.send(.play)
-        takesInput.withLock { $0 = inputAllowed }
+        inputState.withLock { $0.allowed = inputAllowed }
     }
 
     private func receive(_ result: Result<HostMessage, ControlChannel.Failure>) {
@@ -288,7 +302,7 @@ private final class SessionCore: @unchecked Sendable {
     private func end(_ reason: EndReason, telling: Bool, as failure: LaunchError? = nil) {
         if case .ended = phase { return }
         phase = .ended(reason)
-        takesInput.withLock { $0 = false }
+        inputState.withLock { $0.allowed = false }
         media?.stop()
         media = nil
         if telling { channel.send(.end(reason)) }

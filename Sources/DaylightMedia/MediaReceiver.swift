@@ -11,6 +11,8 @@ protocol MediaTransport: Sendable {
     /// Sends the Mac a message about the media, 1 to 1024 bytes.
     @discardableResult
     func send(_ message: Data) -> Bool
+    /// Gate input while the desktop changes screens.
+    func pauseInput(_ paused: Bool)
     /// Ends the desktop because its media can't go on.
     func fail()
 }
@@ -26,8 +28,8 @@ extension MediaLink: MediaTransport {}
 /// for a keyframe, and in the end gives the desktop up: see
 /// ``VideoRecovery``. Every tenth of a second it tells the Mac what has
 /// come and how the path is doing, which the Mac sets its bitrate by: see
-/// ``PathMeasure``. Of what the Mac says about its media, it reads only
-/// where the pointer is, for whoever asked. Sound goes to its own player,
+/// ``PathMeasure``. The control stream carries pointer and display
+/// updates alongside recovery settings. Sound goes to its own player,
 /// which nothing here waits for, and which can't end the desktop.
 final class MediaReceiver: SessionMedia, @unchecked Sendable {
     /// So many datagrams in a row that can't be read end the desktop.
@@ -57,6 +59,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
     private let recoveryTiming: RecoveryTiming
     private let life: OSAllocatedUnfairLock<Life>
     private let pointer = PointerFollowing()
+    let displays: DisplayFollowing
     let cursorRequest: Data?
     // The rest belongs to `queue`.
     private var pictures: PictureStream
@@ -74,6 +77,8 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         let queue = DispatchQueue(label: "app.daylight.kit.media", qos: .userInteractive)
         let life = OSAllocatedUnfairLock(uncheckedState: Life())
         let now = timing.now
+        let displays = DisplayFollowing(link: link, now: now)
+        self.displays = displays
         let measured = RecoveryTiming()
         recoveryTiming = measured
         let recovery = VideoRecovery(timing: timing.video, at: now()) { [link] request in
@@ -92,6 +97,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         decoding = DecodingQueue(decoder: decoder ?? HardwareDecoder(codec: codec), show: { picture in
             let report = measured.decoded(picture.number, now: now)
             show(picture)
+            displays.decoded(picture.number)
             if let report, !life.withLockUnchecked(\.stopped) { link.send(report) }
         }) { number in
             queue.async {
@@ -126,6 +132,8 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
             pointer.came(cursor)
         } else if let place = PointerPlace(message) {
             pointer.came(place)
+        } else if let display = DisplayMessage(message) {
+            displays.receive(display)
         } else {
             recoveryTiming.configure(message)
         }
@@ -151,6 +159,7 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         checks?.cancel()
         decoding.stop()
         sound?.end()
+        displays.stop()
         pointer.stop()
     }
 
@@ -209,7 +218,8 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         guard !isStopped else { return }
         let counts = decoding.counts
         let now = timing.now()
-        guard recovery.check(decoded: counts.decoded, awaitsKeyframe: counts.awaitsKeyframe, at: now) else {
+        guard displays.check(at: now),
+              recovery.check(decoded: counts.decoded, awaitsKeyframe: counts.awaitsKeyframe, at: now) else {
             return fail()
         }
         let report = ReceiverReport(path: path.reading(at: now),

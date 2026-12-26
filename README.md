@@ -152,6 +152,45 @@ mode is fixed until disconnect. `followCursor(nil)` only detaches a listener.
 The latest record is replayed to new listeners and also supplies positions
 for `followPointer` without a second subscription.
 
+## Changing displays during a direct session
+
+After `DesktopMedia.play` returns, call `followDisplays` and show a picker
+when `options.count > 1`. A Mac without the extension ignores the request.
+A supporting Mac starts the session on its chosen display and advertises
+the screens available to this connection. IDs are local to this hosting
+run. A choice affects only the current session.
+
+`chooseDisplay(id)` returns false for an unavailable or already active
+screen, a concurrent request or an unsent request. When it returns true,
+the observer has already received the pending choice in `switching`.
+Keep `active` selected and suspend gestures until `switching` clears.
+A refusal leaves the original display active and identifies the failed
+choice in `failed` if it can still be retried. Passing nil to
+`followDisplays` detaches the observer. Reattaching replays the latest
+state if available.
+
+All five messages travel in the existing ordered media envelope. Message
+bytes below are hexadecimal, all IDs and counts are one byte, and serials
+and frame numbers are unsigned 32-bit big-endian integers.
+
+| Message | Sender | Bytes |
+|---|---|---|
+| Subscribe | Device | `01 0A` |
+| Display list | Mac | `01 0B`, active ID, count, then ID, UTF-8 byte count and title for each display |
+| Choose | Device | `01 0C`, target ID, request serial |
+| Result | Mac | `01 0D`, target ID, request serial, `01` on success or `00` on failure, first frame number |
+| Confirm | Device | `01 0E`, target ID, request serial |
+
+A list contains 1–10 displays, unique nonzero IDs including the active one
+and a nonblank title of 1–96 UTF-8 bytes for each. The device pauses input
+before sending a choice. A matching refusal resumes it on the original
+display. After success, confirmation waits for the new display's first
+decoded picture or a later one, including across frame counter wrap. The
+picture can arrive before the result. Confirmation goes ahead of resumed
+input on the same ordered stream. A view-only session remains view-only.
+If the handoff is still unconfirmed after eight seconds, the media
+watchdog ends the session instead of guessing where input would go.
+
 ## Provenance
 
 Record every file adapted from elsewhere here, for the licence review.

@@ -293,6 +293,33 @@ struct DirectSessionTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func inputStaysOrderedAroundADisplayChange(allowed: Bool) async throws {
+        let press = try InputMessage.press(0x04, modifiers: .shift)
+        try await withLink { desk in
+            var reply = Self.reply
+            if !allowed { reply[2] = 2 }
+            let playing = try await play(desk, reply: reply)
+            let session = playing.session, link = session.mediaLink
+            let choose = Data([1, 12, 2, 0, 0, 0, 1]), ack = Data([1, 14, 2, 0, 0, 0, 1])
+            #expect(session.send(press) == allowed)
+            link.pauseInput(true)
+            #expect(link.send(choose))
+            #expect(!session.send(press))
+            #expect(link.send(ack))
+            link.pauseInput(false)
+            #expect(session.send(press) == allowed)
+            let expected = allowed ? press.map { Message(kind: 0x10, payload: $0.bytes) } : []
+            for next in expected + [Message(kind: 0x20, payload: choose), Message(kind: 0x20, payload: ack)] + expected {
+                #expect(await desk.peer.next() == next)
+            }
+            session.stop()
+            #expect(await desk.peer.next()?.kind == 0x7F)
+            link.pauseInput(false)
+            #expect(!session.send(press))
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func opensTheSpareStreamOnce() async throws {
         try await withLink { desk in
             let session = try await launch(desk)

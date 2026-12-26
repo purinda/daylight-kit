@@ -124,6 +124,61 @@ import Testing
         #expect(playing.session.plays == 1)
     }
 
+    @Test func aSwitchIsConfirmedOnlyAfterTheNewPictureReachesTheApp() async throws {
+        var playing = Playing()
+        defer { playing.session.stop() }
+        let play = playing.play(), link = playing.session.link
+        playing.sendPicture()
+        let media = try await Self.outcome(of: play).get()
+        let (updates, send) = AsyncStream.makeStream(of: DesktopDisplays.self)
+        var changes = updates.makeAsyncIterator()
+        media.followDisplays { send.yield($0) }
+        #expect(link.sent == [Data([1, 10])])
+        playing.session.say(Data([1, 11, 1, 2, 1, 1, 65, 2, 1, 66]))
+        #expect(await changes.next()?.active == 1)
+        #expect(media.chooseDisplay(2))
+        #expect(await changes.next()?.switching == 2)
+        #expect(link.inputPaused)
+        playing.session.say(Data([1, 13, 2, 0, 0, 0, 1, 1, 0, 0, 0, 2]))
+        let shown = Shown()
+        media.show { picture in
+            #expect(link.inputPaused)
+            #expect(link.sent.count == 2)
+            shown.show(picture)
+        }
+        playing.sendPicture()
+        let finished = await changes.next()
+        #expect(shown.all == [1, 2])
+        #expect(finished?.active == 2 && finished?.switching == nil)
+        #expect(!link.inputPaused)
+        #expect(link.sent == [Data([1, 10]), Data([1, 12, 2, 0, 0, 0, 1]), Data([1, 14, 2, 0, 0, 0, 1])])
+    }
+
+    @Test func anUnansweredDisplayChangeEndsEvenAPlayingDesktop() async throws {
+        var playing = Playing()
+        let play = playing.play(), link = playing.session.link
+        playing.sendPicture()
+        let media = try await Self.outcome(of: play).get()
+        let shown = Shown()
+        media.show { shown.show($0) }
+        media.followDisplays { _ in }
+        playing.session.say(Data([1, 11, 1, 2, 1, 1, 65, 2, 1, 66]))
+        #expect(media.chooseDisplay(2))
+        await playing.clock.looked()
+        playing.clock.advance(by: .seconds(4))
+        playing.sendPicture()
+        await shown.wait(for: 2)
+        await playing.clock.looked()
+        playing.clock.advance(by: .milliseconds(3999))
+        await playing.clock.looked()
+        #expect(playing.session.reason == nil && link.inputPaused)
+        playing.clock.advance(by: .milliseconds(1))
+        for await _ in playing.heard.endings { break }
+        #expect(playing.session.reason == .mediaFailed)
+        #expect(link.hasFailed && link.inputPaused)
+        #expect(!media.chooseDisplay(2))
+    }
+
     @Test func keepsTheNewestPictureForWhoeverShowsItLater() async throws {
         var playing = Playing()
         let play = playing.play()

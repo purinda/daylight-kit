@@ -14,6 +14,7 @@ final class SyntheticTransport: MediaTransport {
         var sent: [Data] = []
         var reports: [Data] = []
         var failures = 0
+        var inputPaused = false
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -25,7 +26,10 @@ final class SyntheticTransport: MediaTransport {
     let messages: AsyncStream<Data>
     private let sending: AsyncStream<Data>.Continuation
 
-    init() {
+    private let refusedKind: UInt8?
+
+    init(refusing kind: UInt8? = nil) {
+        refusedKind = kind
         (failures, failing) = AsyncStream.makeStream()
         (messages, sending) = AsyncStream.makeStream()
     }
@@ -44,6 +48,7 @@ final class SyntheticTransport: MediaTransport {
     }
 
     func send(_ message: Data) -> Bool {
+        if let refusedKind, message.starts(with: [1, refusedKind]) { return false }
         guard !Self.isReport(message) else {
             state.withLock { $0.reports.append(message) }
             return true
@@ -51,6 +56,12 @@ final class SyntheticTransport: MediaTransport {
         state.withLock { $0.sent.append(message) }
         sending.yield(message)
         return true
+    }
+
+    var inputPaused: Bool { state.withLock(\.inputPaused) }
+
+    func pauseInput(_ paused: Bool) {
+        state.withLock { $0.inputPaused = paused }
     }
 
     func fail() {

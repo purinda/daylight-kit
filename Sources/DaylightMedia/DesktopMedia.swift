@@ -88,6 +88,25 @@ public final class DesktopMedia: Sendable {
         pictures.show(show)
     }
 
+    /// Ask the host once for its display list. A host without this feature
+    /// never answers. Show a picker only when there are multiple options.
+    ///
+    /// A cached answer and changes made by ``chooseDisplay(_:)`` are passed
+    /// on synchronously. Other updates arrive on the connection or decoder
+    /// queue, one at a time. Never wait for another queue in the callback.
+    /// Nil removes the listener without interrupting an ongoing change.
+    public func followDisplays(_ take: (@Sendable (DesktopDisplays) -> Void)?) {
+        receiver.displays.follow(take)
+    }
+
+    /// Returns true if the request was sent. Only one switch can be in
+    /// progress. Input resumes after the new display has a decoded picture,
+    /// or the Mac confirms it is still sending the original display.
+    @discardableResult
+    public func chooseDisplay(_ id: UInt8) -> Bool {
+        receiver.displays.choose(id)
+    }
+
     /// Gives the newest cursor immediately on the caller's thread, then
     /// each update on the connection queue. Nil detaches the listener, but
     /// never switches capture mode mid-session. The latest report remains

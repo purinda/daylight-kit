@@ -16,6 +16,8 @@ final class SyntheticSession: PlayableSession {
 
         func send(_ message: Data) -> Bool { session.link.send(message) }
 
+        func pauseInput(_ paused: Bool) { session.link.pauseInput(paused) }
+
         func fail() {
             session.link.fail()
             session.end(.mediaFailed)
