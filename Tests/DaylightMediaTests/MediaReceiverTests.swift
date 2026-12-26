@@ -293,6 +293,91 @@ import Testing
         #expect(receiving.log.shown == [2])
     }
 
+    /// The first or a replacement keyframe can take longer to arrive
+    /// than the usual request interval. Reordering may delay its header.
+    @Test(arguments: [false, true])
+    func letsAnArrivingKeyframeFinish(replacing: Bool) async {
+        let receiving = Receiving()
+        defer { receiving.receiver.stop() }
+        var video = SyntheticVideo()
+        if replacing {
+            receiving.link.give(Self.picture(1, &video).datagrams)
+            await receiving.log.wait(for: .shown(1))
+            _ = Self.picture(2, &video)
+            receiving.link.give((3...5).flatMap { Self.picture($0, &video).datagrams })
+            #expect(await receiving.goesOn())
+            #expect(receiving.link.sent == [Self.request(5)])
+        }
+        let number = video.number
+        let bytes = SyntheticVideo.picture(15_000, isKeyframe: true, seed: 2)
+        let keyframe = SyntheticTransport.datagrams(video.packets(of: bytes, isKeyframe: true))
+        // Exercise both a known keyframe and one whose header is
+        // missing until parity repairs it.
+        let packets = keyframe.dropFirst(replacing ? 1 : 0)
+        for packet in packets.prefix(13) {
+            receiving.link.give([packet])
+            await receiving.link.drained()
+            receiving.clock.advance(by: .milliseconds(50))
+            #expect(await receiving.goesOn())
+        }
+        receiving.link.give(Array(packets.dropFirst(13)))
+        await receiving.log.wait(for: .shown(number))
+        #expect(await receiving.goesOn())
+        #expect(receiving.link.sent == (replacing ? [Self.request(5)] : []))
+    }
+
+    @Test func repeatedShardsDoNotKeepALostKeyframeAlive() async {
+        let receiving = Receiving()
+        defer { receiving.receiver.stop() }
+        var video = SyntheticVideo()
+        let keyframe = Self.picture(1, &video).datagrams
+        receiving.link.give([keyframe[0]])
+        await receiving.link.drained()
+        for _ in 0..<6 {
+            receiving.clock.advance(by: .milliseconds(50))
+            receiving.link.give([keyframe[0]])
+            #expect(await receiving.goesOn())
+        }
+        #expect(receiving.link.sent == [Self.request(1)])
+        // Even once a request has gone, a duplicate isn't new information.
+        receiving.clock.advance(by: .milliseconds(250))
+        receiving.link.give([keyframe[0]])
+        #expect(await receiving.goesOn())
+        #expect(receiving.link.sent == [Self.request(1)])
+    }
+
+    @Test func latePacketsFromAShownPictureDoNotPromptAnotherRequest() async {
+        let receiving = Receiving()
+        defer { receiving.receiver.stop() }
+        var video = SyntheticVideo()
+        let first = Self.picture(1, &video)
+        receiving.link.give(first.datagrams)
+        await receiving.log.wait(for: .shown(1))
+        video.number = 5
+        receiving.link.give([Self.picture(5, &video).datagrams[0]])
+        #expect(await receiving.goesOn())
+        #expect(receiving.link.sent == [Self.request(5)])
+        receiving.clock.advance(by: .milliseconds(250))
+        receiving.link.give(first.datagrams)
+        #expect(await receiving.goesOn())
+        #expect(receiving.link.sent == [Self.request(5)])
+    }
+
+    @Test func evenNewShardsDoNotDelayRecoveryBeyondTheStallLimit() async {
+        let receiving = Receiving()
+        defer { receiving.receiver.stop() }
+        var video = SyntheticVideo()
+        let bytes = SyntheticVideo.picture(32_000, isKeyframe: true, seed: 2)
+        let keyframe = SyntheticTransport.datagrams(video.packets(of: bytes, isKeyframe: true))
+        for packet in keyframe.prefix(20) {
+            receiving.link.give([packet])
+            await receiving.link.drained()
+            receiving.clock.advance(by: .milliseconds(50))
+            #expect(await receiving.goesOn())
+        }
+        #expect(receiving.link.sent == [Self.request(1)])
+    }
+
     /// The Mac's answer can be lost too.
     @Test func asksAgainUntilAKeyframeComes() async {
         let receiving = Receiving()

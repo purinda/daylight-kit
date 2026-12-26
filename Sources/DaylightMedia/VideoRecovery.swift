@@ -39,6 +39,8 @@ final class VideoRecovery: @unchecked Sendable {
     private var streamNeedsKeyframe = false
     private var passedAny = false
     private var waiting: (number: UInt32, since: Instant, asked: Bool)?
+    /// The last new piece of the newest possible keyframe.
+    private var assembling: Instant?
     private var firstVideo: Instant?
     private var asked: Instant?
     /// Packets of video since a keyframe was last asked for.
@@ -67,7 +69,13 @@ final class VideoRecovery: @unchecked Sendable {
     /// whether they have made a whole picture yet. `waitingFor` names a
     /// missing picture that can still be repaired.
     func videoCame(newest: UInt32?, needsKeyframe: Bool, passedAny: Bool, waitingFor: UInt32? = nil,
-                   at now: Instant) {
+                   update: PictureStream.Update = .other, at now: Instant) {
+        switch update {
+        case .ignored: return
+        case .older: break
+        case .assemblingKeyframe: assembling = now
+        case .other: assembling = nil
+        }
         if firstVideo == nil { firstVideo = now }
         packetsSinceAsked += 1
         self.newest = newest
@@ -108,15 +116,18 @@ final class VideoRecovery: @unchecked Sendable {
         // The keyframe sent in answer may have been lost whole, so that
         // nothing arrives to say so.
         if quiet >= timing.stall, asked.map({ $0.duration(to: now) >= timing.stall }) ?? true {
-            askForKeyframe(at: now)
+            askForKeyframe(at: now, stalled: true)
         }
         return true
     }
 
-    private func askForKeyframe(at now: Instant) {
+    private func askForKeyframe(at now: Instant, stalled: Bool = false) {
         // The first keyframe may still be arriving.
         if !passedAny, let firstVideo, firstVideo.duration(to: now) < timing.startup { return }
         if let asked, asked.duration(to: now) < timing.interval { return }
+        // A large keyframe may still be coming in over a slow path.
+        // Only new pieces buy it time, never beyond the stall check.
+        if !stalled, let assembling, assembling.duration(to: now) < timing.reorder { return }
         asked = now
         waiting?.asked = true
         packetsSinceAsked = 0

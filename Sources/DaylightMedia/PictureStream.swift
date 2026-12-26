@@ -11,6 +11,14 @@ import Foundation
 /// it, so once one is lost the rest are useless until a keyframe, which is
 /// passed on as soon as it is whole.
 struct PictureStream {
+    /// What the latest packet contributed to recovery. Only a useful
+    /// piece of the newest possible keyframe can extend its wait.
+    enum Update {
+        case ignored, older, assemblingKeyframe, other
+    }
+
+    private(set) var update = Update.ignored
+
     /// How many of the newest pictures can still be completed.
     private static let window: UInt32 = 3
 
@@ -44,15 +52,25 @@ struct PictureStream {
     /// if the packet can't be read or doesn't fit its picture, which is then
     /// given up.
     mutating func receive(_ bytes: Data) throws(WireError) -> [EncodedPicture] {
+        update = .ignored
         let packet = try VideoPacket(bytes)
         guard admit(packet.picture) else { return [] }
         do throws(WireError) {
-            rebuiltPackets += try arriving[packet.picture, default: ArrivingPicture(for: packet)].insert(packet, codec)
+            guard let rebuilt = try arriving[packet.picture, default: ArrivingPicture(for: packet)].insert(packet, codec)
+            else { return [] }
+            rebuiltPackets += rebuilt
         } catch {
             arriving[packet.picture] = nil
             throw error
         }
-        return ready(after: packet.picture)
+        let ready = ready(after: packet.picture)
+        if packet.picture != newest {
+            update = .older
+        } else {
+            // A completed keyframe has already been passed on.
+            update = arriving[packet.picture]?.mayBeKeyframe == true ? .assemblingKeyframe : .other
+        }
+        return ready
     }
 
     /// Whether `picture` may still be shown. One newer than any before ends
