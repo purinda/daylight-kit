@@ -272,6 +272,9 @@ private final class SessionCore: @unchecked Sendable {
         phase = .playing
         #if DAYLIGHT_SESSION_DIAGNOSTICS
         playbackStarted = .now
+        #if targetEnvironment(simulator) || os(macOS)
+        channel.startClientQUIC()
+        #endif
         #endif
         self.media = media
         self.ended = ended
@@ -314,14 +317,23 @@ private final class SessionCore: @unchecked Sendable {
         if let playbackStarted {
             let now = ContinuousClock.now
             let endedAt = Date()
-            SessionLog.record(SessionDiagnosticEvent(
+            #if targetEnvironment(simulator) || os(macOS)
+            let uptime = channel.clientQUIC.map { _ in Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+            #endif
+            var event = SessionDiagnosticEvent(
                 endedAt: endedAt, durationMs: milliseconds(playbackStarted.duration(to: now)),
                 reason: String(describing: reason), origin: origin,
                 controlSilenceMs: milliseconds(channel.silence), controlError: channel.readError,
                 media: (media as? any DiagnosedMedia)?.diagnostics.summary(at: now),
-                attemptID: attemptID, endedAtMs: Int64(endedAt.timeIntervalSince1970 * 1000),
-                controlWrites: channel.controlWrites?.summary(at: now)
-            ))
+                attemptID: attemptID, endedAtMs: Int64(endedAt.timeIntervalSince1970 * 1000)
+            )
+            event.controlWrites = channel.controlWrites?.summary(at: now)
+            #if targetEnvironment(simulator) || os(macOS)
+            event.clientEndUptimeMs = uptime
+            event.clientQUIC = channel.clientQUIC?.history.summary(at: now)
+            event.clientQUICTruncated = channel.clientQUIC?.history.truncated
+            #endif
+            SessionLog.record(event)
         }
         #endif
         phase = .ended(reason)

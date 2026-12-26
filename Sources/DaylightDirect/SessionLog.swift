@@ -60,6 +60,17 @@ public enum SessionLog {
             events.removeFirst()
             bytes = try encoder.encode(events)
         }
+        #if targetEnvironment(simulator) || os(macOS)
+        // A benchmark with several full traces must still save the ending.
+        // Trim the oldest second of transfer reports at a time, off the control queue.
+        if bytes.count > byteLimit, var session = event as? SessionDiagnosticEvent {
+            while bytes.count > byteLimit, let count = session.clientQUIC?.count, count > 0 {
+                session.clientQUIC?.removeFirst(min(count, 4))
+                session.clientQUICTruncated = true
+                bytes = try encoder.encode([session])
+            }
+        }
+        #endif
         guard bytes.count <= byteLimit else { return }
         try bytes.write(to: file, options: .atomic)
     }

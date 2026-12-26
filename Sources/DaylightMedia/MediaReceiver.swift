@@ -86,7 +86,10 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
         let measured = RecoveryTiming()
         recoveryTiming = measured
         #if DAYLIGHT_SESSION_DIAGNOSTICS
-        let diagnostics = MediaDiagnostics(traceKeyframes: ProcessInfo.processInfo.environment["DAYLIGHT_BENCHMARK"] == "1")
+        let environment = ProcessInfo.processInfo.environment
+        let fragments = RecoveryFragmentTrace.make(environment: environment)
+        let diagnostics = MediaDiagnostics(traceKeyframes: environment["DAYLIGHT_BENCHMARK"] == "1",
+                                           recoveryTrace: fragments)
         self.diagnostics = diagnostics
         #endif
         let recovery = VideoRecovery(timing: timing.video, at: now()) { [link] request in
@@ -100,6 +103,9 @@ final class MediaReceiver: SessionMedia, @unchecked Sendable {
             link.send(request.bytes)
         }
         pictures = PictureStream(codec: codec)
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        pictures.fragmentTrace = fragments
+        #endif
         path = PathMeasure(at: now())
         self.cursorRequest = localCursor ? MediaMessage.localCursor.bytes : nil
         self.link = link

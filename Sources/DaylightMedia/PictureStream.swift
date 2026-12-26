@@ -14,6 +14,10 @@ struct PictureStream {
     /// How many of the newest pictures can still be completed.
     private static let window: UInt32 = 3
 
+    #if DAYLIGHT_SESSION_DIAGNOSTICS
+    var fragmentTrace: RecoveryFragmentTrace?
+    #endif
+
     private let codec: VideoCodec
     /// The pictures still wanted, by number.
     private(set) var arriving: [UInt32: ArrivingPicture] = [:]
@@ -38,13 +42,24 @@ struct PictureStream {
     /// given up.
     mutating func receive(_ bytes: Data) throws(WireError) -> [EncodedPicture] {
         let packet = try VideoPacket(bytes)
-        guard admit(packet.picture) else { return [] }
+        guard admit(packet.picture) else {
+            #if DAYLIGHT_SESSION_DIAGNOSTICS
+            fragmentTrace?.observe(packet, .late)
+            #endif
+            return []
+        }
         do throws(WireError) {
             rebuiltPackets += try arriving[packet.picture, default: ArrivingPicture(for: packet)].insert(packet, codec)
         } catch {
+            #if DAYLIGHT_SESSION_DIAGNOSTICS
+            fragmentTrace?.observe(packet, .rejected)
+            #endif
             arriving[packet.picture] = nil
             throw error
         }
+        #if DAYLIGHT_SESSION_DIAGNOSTICS
+        fragmentTrace?.observe(packet, .accepted, assembledKeyframe: arriving[packet.picture]?.whole?.isKeyframe)
+        #endif
         return ready(after: packet.picture)
     }
 

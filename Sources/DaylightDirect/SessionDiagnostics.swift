@@ -59,6 +59,26 @@ package final class MediaDiagnostics: Sendable {
         let picture: UInt32?
     }
 
+    /// A candidate until joined against the host's queued keyframe IDs.
+    /// A missing first packet can leave the picture type unknown.
+    package struct RecoveryPicture: Codable, Sendable, Equatable {
+        package let picture: UInt32
+        package let blocks: Int
+        package var firstAgeMs = 0, lastAgeMs = 0
+        package var required = 0, seenBlocks = 0, data = 0, parity = 0
+        package var shortfall = 0, late = 0, rejected = 0, duplicate = 0
+        package var assembled = false
+
+        package init(picture: UInt32, blocks: Int) {
+            self.picture = picture
+            self.blocks = blocks
+        }
+    }
+
+    package protocol RecoveryTrace: Sendable {
+        func summary(at now: ContinuousClock.Instant) -> (pictures: [RecoveryPicture], truncated: Bool)
+    }
+
     struct Summary: Codable, Sendable, Equatable {
         let decoded: Int
         let decodeAgeMs: Int?
@@ -68,6 +88,8 @@ package final class MediaDiagnostics: Sendable {
         let recent: [Report]?
         let assemblyNeedsKeyframe: Bool?
         let keyframeTrace: [KeyframeEvent]?
+        var recoveryPictures: [RecoveryPicture]?
+        var recoveryTruncated: Bool?
     }
 
     package var failure: MediaEndCause? { sample.withLock(\.failure) }
@@ -76,8 +98,11 @@ package final class MediaDiagnostics: Sendable {
 
     package let traceKeyframes: Bool
 
-    package init(traceKeyframes: Bool = false) {
+    private let recoveryTrace: (any RecoveryTrace)?
+
+    package init(traceKeyframes: Bool = false, recoveryTrace: (any RecoveryTrace)? = nil) {
         self.traceKeyframes = traceKeyframes
+        self.recoveryTrace = recoveryTrace
     }
 
     package func record(_ kind: KeyframeKind, picture: UInt32?, at now: ContinuousClock.Instant = .now) {
@@ -122,7 +147,8 @@ package final class MediaDiagnostics: Sendable {
     }
 
     func summary(at now: ContinuousClock.Instant) -> Summary {
-        sample.withLock { state in
+        let recovery = recoveryTrace?.summary(at: now)
+        return sample.withLock { state in
             Summary(decoded: state.decoded,
                     decodeAgeMs: state.lastDecode.map { milliseconds($0.duration(to: now)) },
                     videoAgeMs: state.lastVideo.map { milliseconds($0.duration(to: now)) },
@@ -136,7 +162,8 @@ package final class MediaDiagnostics: Sendable {
                     keyframeTrace: traceKeyframes ? state.keyframes.map {
                         KeyframeEvent(ageMs: milliseconds($0.time.duration(to: now)),
                                       kind: $0.kind, picture: $0.picture)
-                    } : nil)
+                    } : nil,
+                    recoveryPictures: recovery?.pictures, recoveryTruncated: recovery?.truncated)
         }
     }
 }
@@ -214,5 +241,10 @@ struct SessionDiagnosticEvent: Codable, Sendable, Equatable {
     var attemptID: UUID?
     var endedAtMs: Int64?
     var controlWrites: ControlWriteDiagnostics.Summary?
+    #if targetEnvironment(simulator) || os(macOS)
+    var clientQUIC: [ClientQUICSample]?
+    var clientQUICTruncated: Bool?
+    var clientEndUptimeMs: Int?
+    #endif
 }
 #endif

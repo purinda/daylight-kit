@@ -85,6 +85,9 @@ final class ControlChannel: @unchecked Sendable {
     /// Reads and sends nothing more. What was sent before still goes out.
     func close() {
         dispatchPrecondition(condition: .onQueue(queue))
+        #if DAYLIGHT_SESSION_DIAGNOSTICS && (targetEnvironment(simulator) || os(macOS))
+        clientQUIC = nil
+        #endif
         writable = false
         deliver = nil
         timer?.cancel()
@@ -95,6 +98,17 @@ final class ControlChannel: @unchecked Sendable {
     private(set) var readError: String?
     private(set) var controlWrites = ProcessInfo.processInfo.environment["DAYLIGHT_BENCHMARK"] == "1"
         ? ControlWriteDiagnostics() : nil
+
+    #if targetEnvironment(simulator) || os(macOS)
+    private(set) var clientQUIC: ClientQUICDiagnostics?
+
+    func startClientQUIC() {
+        guard controlWrites != nil, ClientQUICDiagnostics.enabled(in: ProcessInfo.processInfo.environment) else { return }
+        clientQUIC = ClientQUICDiagnostics(stream, on: queue) { [weak self] now in
+            self?.controlWrites?.summary(at: now)
+        }
+    }
+    #endif
 
     // Keep numeric codes only. Error descriptions can include endpoint details.
     private func note(_ error: NWError?) {

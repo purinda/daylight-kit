@@ -71,6 +71,36 @@ struct DirectLinkTests {
         check(enabled, from: other, to: peer, limited: false)
         check(enabled, from: Self.local, to: ipv6, limited: false)
     }
+
+    @Test(.timeLimit(.minutes(1))) func collectsControlTransfersWithCumulativeWriteCounters() async throws {
+        let host = try await host()
+        defer { host.stop() }
+        let (link, peer) = try await pair(host)
+        defer { link.close() }
+        var writes = ControlWriteDiagnostics()
+        _ = writes.attempt(.media(Data([1, 1, 1, 1, 2, 3, 4])), at: .now)
+        let report = writes.attempt(.media(Data([1, 2] + Array(repeating: 0, count: 28))), at: .now)
+        writes.complete(try #require(report), succeeded: true, at: .now)
+        let counts = writes.summary(at: .now)
+        let trace = link.queue.sync {
+            ClientQUICDiagnostics(link.control, on: link.queue) { _ in counts }
+        }
+        link.control.send(content: Data([3, 4]), completion: .idempotent)
+        #expect(await read(peer.control, 2) == Data([3, 4]))
+        let deadline = ContinuousClock.now + .seconds(3)
+        var samples = [ClientQUICSample]()
+        while samples.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            samples = link.queue.sync { trace.history.summary(at: .now) }
+        }
+        let sample = try #require(samples.first)
+        #expect(sample.fromAgeMs > sample.toAgeMs)
+        #expect(sample.requestsAttempted == 1)
+        #expect(sample.requestsProcessed == 0)
+        #expect(sample.feedbackAttempted == 1)
+        #expect(sample.feedbackProcessed == 1)
+        _ = try JSONEncoder().encode(samples)
+    }
     #endif
 
     @Test(.timeLimit(.minutes(1))) func opensOnceEachEndHasProvedItself() async throws {
