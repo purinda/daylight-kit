@@ -79,6 +79,16 @@ import Testing
         #expect(block.insert(payloads[0], at: 0).isEmpty)
     }
 
+    private var expectsCompact: Bool {
+        #if DAYLIGHT_SESSION_DIAGNOSTICS && DAYLIGHT_REFERENCE_STREAM
+        true
+        #elseif DAYLIGHT_SESSION_DIAGNOSTICS
+        ProcessInfo.processInfo.environment["DAYLIGHT_BENCHMARK"] == "1"
+        #else
+        false
+        #endif
+    }
+
     @Test func compactAudioRequiresAnExplicitDiagnosticBenchmark() throws {
         let header = Data([0x80, 0x62, 0xFF, 0xFE, 0, 0, 0, 5, 0, 0, 0, 0])
         for length in [0, 41, 128] {
@@ -88,20 +98,36 @@ import Testing
         for length in [1, 3, 40] {
             let opus = Data(repeating: 8, count: length)
             let packet = header + opus
-            #if DAYLIGHT_SESSION_DIAGNOSTICS
-            if ProcessInfo.processInfo.environment["DAYLIGHT_BENCHMARK"] == "1" {
+            if expectsCompact {
                 guard case let .sound(sequence, payload) = try SoundPacket(packet) else {
                     Issue.record("Compact packet was treated as repair")
                     return
                 }
                 #expect(sequence == 0xFFFE)
                 #expect(SoundPacket.opus(in: payload) == opus)
-                continue
+            } else {
+                #expect(throws: WireError.self) { try SoundPacket(packet) }
             }
-            #endif
-            #expect(throws: WireError.self) { try SoundPacket(packet) }
         }
     }
+
+    #if DAYLIGHT_REFERENCE_STREAM && DAYLIGHT_SESSION_DIAGNOSTICS
+    @Test func referenceStreamDecodesCompactAudioWithoutSimulatorSettings() throws {
+        let decoder = try #require(SoundDecoder())
+        // A block of unpadded, 5 ms wideband stereo Opus silence.
+        for n in 0..<4 {
+            let packet = Data([0x80, 0x62, 0, UInt8(n), 0, 0, 0, UInt8(5 * n), 0, 0, 0, 0, 0xAC, 0xFF, 0xFE])
+            guard case let .sound(_, payload) = try SoundPacket(packet) else {
+                Issue.record("Unexpected repair packet")
+                return
+            }
+            let opus = try #require(SoundPacket.opus(in: payload))
+            var count = 0
+            #expect(decoder.decode(opus) { count = $0.count })
+            if n > 0 { #expect(count == SoundFormat.packetFrames * SoundFormat.channels) }
+        }
+    }
+    #endif
 
     @Test func refusesWhatNoMacSends() {
         func changed(_ packet: Data, _ index: Int, _ byte: UInt8) -> Data {

@@ -32,7 +32,11 @@ enum SoundPacket: Equatable {
     private static let headerSize = 12
     private static let repairHeaderSize = 24
 
-    #if DAYLIGHT_SESSION_DIAGNOSTICS
+    #if DAYLIGHT_SESSION_DIAGNOSTICS && DAYLIGHT_REFERENCE_STREAM
+    // Device reference sessions use a dedicated launch version on both
+    // routes. They have no simulator runner to set environment variables.
+    private static let acceptsCompact = true
+    #elseif DAYLIGHT_SESSION_DIAGNOSTICS
     private static let acceptsCompact = ProcessInfo.processInfo.environment["DAYLIGHT_BENCHMARK"] == "1"
     #endif
 
@@ -49,7 +53,7 @@ enum SoundPacket: Equatable {
             self = .sound(sequence: sequence, payload: payload)
         #if DAYLIGHT_SESSION_DIAGNOSTICS
         case 0x62 where Self.acceptsCompact:
-            // The simulator benchmark can switch whole blocks to unpadded
+            // Benchmark hosts can switch whole blocks to unpadded
             // 5 ms stereo Opus, at most 64 kbps, without repair packets.
             // Restore the normal payload shape before entering the sound queue.
             let length = packet.count - Self.headerSize
