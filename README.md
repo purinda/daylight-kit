@@ -80,6 +80,19 @@ callbacks and discard unfinished transfers.
   grant is revoked, `stopped` ends sharing for that session. The desktop
   can continue.
 
+### Telling the sender where to find a file
+
+Pass the matching `FileDestination` to `DirectSession.launch(_:over:fileDestination:)`
+when the client uses a standard folder. Omit it for a custom folder.
+This is a hint for the sender after a successful save. It never chooses
+a path, changes permissions or acknowledges receipt of a file.
+
+After play, the client sends one ordered media message (`0x20`) only when
+the launch grants it permission to receive files and the caller supplied
+a destination. Its three bytes are `01 0F` followed by `01` for Mac Downloads,
+`02` for On My iPhone or `03` for On My iPad. No path or username is sent.
+Older Macs ignore unknown media kinds after play. No response is expected.
+
 ## Where the Mac's pointer is
 
 A view zoomed in on part of the desktop has to follow the Mac's pointer.

@@ -13,6 +13,20 @@ public enum LaunchError: Error, Equatable, Sendable {
     case cancelled
 }
 
+/// The standard folder where this client saves incoming files. The Mac
+/// can show the sender how to find it after a successful transfer.
+public enum FileDestination: UInt8, Sendable, Hashable {
+    /// Finder → Downloads → Daylight.
+    case macDownloads = 1
+    /// Files → On My iPhone → Daylight → Received.
+    case iPhoneReceived = 2
+    /// Files → On My iPad → Daylight → Received.
+    case iPadReceived = 3
+
+    /// Version 1, media kind 15, then the folder code. Never send a path.
+    fileprivate var message: Data { Data([1, 15, rawValue]) }
+}
+
 /// One desktop of a paired Mac, over a direct connection.
 ///
 /// It lasts until either end ends it, or its owner lets go of it, which ends
@@ -24,11 +38,14 @@ public final class DirectSession: Sendable {
     /// What this device and the Mac both allow to be shared.
     public let sharing: SharingDirections
     private let core: SessionCore
+    private let fileDestination: FileDestination?
 
-    private init(_ core: SessionCore, _ request: LaunchRequest, _ reply: LaunchReply) {
+    private init(_ core: SessionCore, _ request: LaunchRequest, _ reply: LaunchReply,
+                 fileDestination: FileDestination?) {
         self.core = core
         self.reply = reply
         sharing = request.sharing.agreed(withHost: reply.sharing)
+        self.fileDestination = sharing.contains(.receiveFiles) ? fileDestination : nil
     }
 
     deinit { core.stop(origin: .clientRelease) }
@@ -43,13 +60,22 @@ public final class DirectSession: Sendable {
     /// it.
     public static func launch(_ request: LaunchRequest,
                               over link: DirectLink) async throws(LaunchError) -> DirectSession {
-        try await launch(request, over: link, timing: SessionTiming())
+        try await launch(request, over: link, fileDestination: nil)
+    }
+
+    /// Asks for a desktop as in ``launch(_:over:)``. If both ends permit
+    /// files from the Mac, tell it which folder this client uses when
+    /// playback starts. Omit the hint for a custom destination.
+    public static func launch(_ request: LaunchRequest, over link: DirectLink,
+                              fileDestination: FileDestination?) async throws(LaunchError) -> DirectSession {
+        try await launch(request, over: link, fileDestination: fileDestination, timing: SessionTiming())
     }
 
     static func launch(_ request: LaunchRequest, over link: DirectLink,
+                       fileDestination: FileDestination? = nil,
                        timing: SessionTiming) async throws(LaunchError) -> DirectSession {
         let core = SessionCore(link, timing)
-        return DirectSession(core, request, try await core.launch(request))
+        return DirectSession(core, request, try await core.launch(request), fileDestination: fileDestination)
     }
 
     /// Sends pointer and key messages to the Mac, in order. Returns false,
@@ -74,7 +100,7 @@ public final class DirectSession: Sendable {
     /// stopped by then. Don't wait there for another queue.
     package func play(_ media: any SessionMedia,
                       ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) {
-        try await core.play(media, ended)
+        try await core.play(media, fileDestination: fileDestination, ended)
     }
 
     /// Carries this session's media.
@@ -196,13 +222,14 @@ private final class SessionCore: @unchecked Sendable {
         return try outcome.get()
     }
 
-    func play(_ media: any SessionMedia, _ ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) {
+    func play(_ media: any SessionMedia, fileDestination: FileDestination?,
+              _ ended: @escaping @Sendable (EndReason) -> Void) async throws(LaunchError) {
         let outcome: Result<Void, LaunchError> = await withCheckedContinuation { continuation in
             queue.async {
                 if case .ended(let reason) = self.phase {
                     return continuation.resume(returning: .failure(.ended(reason)))
                 }
-                self.begin(media, ended)
+                self.begin(media, fileDestination: fileDestination, ended)
                 continuation.resume(returning: .success(()))
             }
         }
@@ -267,7 +294,8 @@ private final class SessionCore: @unchecked Sendable {
         }
     }
 
-    private func begin(_ media: any SessionMedia, _ ended: @escaping @Sendable (EndReason) -> Void) {
+    private func begin(_ media: any SessionMedia, fileDestination: FileDestination?,
+                       _ ended: @escaping @Sendable (EndReason) -> Void) {
         guard case .launched = phase else { return }
         phase = .playing
         #if DAYLIGHT_SESSION_DIAGNOSTICS
@@ -283,6 +311,8 @@ private final class SessionCore: @unchecked Sendable {
             channel.send(.media(request))
         }
         channel.send(.play)
+        // Older hosts ignore unknown media kinds only after play.
+        if let fileDestination { channel.send(.media(fileDestination.message)) }
         inputState.withLock { $0.allowed = inputAllowed }
     }
 

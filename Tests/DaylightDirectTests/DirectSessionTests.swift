@@ -266,6 +266,46 @@ struct DirectSessionTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        (FileDestination.macDownloads, SharingDirections.receiveFiles, SharingDirections.sendFiles, UInt8(1)),
+        (.iPhoneReceived, .all, .all, 2),
+        (.iPadReceived, .receiveFiles, .sendFiles, 3),
+        (nil, .all, .all, nil),
+        (.iPhoneReceived, .sendFiles, .all, nil),
+        (.iPadReceived, .all, .receiveFiles, nil),
+        (.macDownloads, [], [], nil),
+    ] as [(FileDestination?, SharingDirections, SharingDirections, UInt8?)])
+    func advertisesTheFolderOnceAfterPlayOnlyForAgreedIncomingFiles(
+        _ folder: FileDestination?, _ client: SharingDirections, _ host: SharingDirections, _ code: UInt8?
+    ) async throws {
+        try await withLink { desk in
+            let request = try #require(LaunchRequest(width: 2560, height: 1440, frameRate: 60, allowsHEVC: true,
+                                                     audio: true, startBitrate: 40_000, maximumBitrate: 60_000,
+                                                     sharing: client))
+            async let pending = DirectSession.launch(request, over: desk.link, fileDestination: folder)
+            #expect(await desk.peer.next() == Message(kind: 0x01, payload: request.wire))
+            var reply = Self.reply
+            reply[17] = host.rawValue
+            // File delivery is independent of permission to control the Mac.
+            if folder == .iPadReceived { reply[2] = 2 }
+            desk.peer.send(0x02, reply)
+            let session = try await pending
+            let cursor = Data([1, 6])
+            try await session.play(SyntheticMedia(cursorRequest: cursor)) { _ in }
+            if session.reply.inputAllowed {
+                #expect(await desk.peer.next() == Message(kind: 0x20, payload: cursor))
+            }
+            #expect(await desk.peer.next() == Message(kind: 0x04, payload: Data([0])))
+            if let code {
+                #expect(await desk.peer.next() == Message(kind: 0x20, payload: Data([1, 15, code])))
+            }
+            // A duplicate play must neither repeat the hint nor wait for an acknowledgement.
+            try await session.play(SyntheticMedia()) { _ in }
+            session.stop()
+            #expect(await desk.peer.next() == Message(kind: 0x7F, payload: Data([1])))
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func sendsInputInOrderWhileTheDesktopPlays() async throws {
         let press = try InputMessage.press(0x04, modifiers: .shift)
         #expect(press.count > 2)
